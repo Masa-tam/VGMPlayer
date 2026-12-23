@@ -1,0 +1,952 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using VGMPlayer.Core;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.Data;
+
+public sealed class VgmDatabase : IDisposable
+{
+    private readonly string _connectionString;
+    private readonly object _sync = new();
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = false,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    public string DatabasePath { get; }
+
+    public VgmDatabase(string databasePath)
+    {
+        DatabasePath = Path.GetFullPath(databasePath);
+        string? dir = Path.GetDirectoryName(DatabasePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            ForeignKeys = true,
+        }.ToString();
+
+        InitializeSchema();
+    }
+
+    private SqliteConnection OpenConnection()
+    {
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    private void InitializeSchema()
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using (var wal = conn.CreateCommand())
+            {
+                wal.CommandText = "PRAGMA journal_mode = WAL;";
+                wal.ExecuteNonQuery();
+            }
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE IF NOT EXISTS tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    path TEXT NOT NULL UNIQUE,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    mtime_utc TEXT NOT NULL DEFAULT '',
+                    vgm_version INTEGER NOT NULL DEFAULT 0,
+                    ticks INTEGER NOT NULL DEFAULT 0,
+                    loop_ticks INTEGER NOT NULL DEFAULT 0,
+                    title_en TEXT NOT NULL DEFAULT '',
+                    title_jp TEXT NOT NULL DEFAULT '',
+                    game_en TEXT NOT NULL DEFAULT '',
+                    game_jp TEXT NOT NULL DEFAULT '',
+                    system_en TEXT NOT NULL DEFAULT '',
+                    system_jp TEXT NOT NULL DEFAULT '',
+                    author_en TEXT NOT NULL DEFAULT '',
+                    author_jp TEXT NOT NULL DEFAULT '',
+                    release_date TEXT NOT NULL DEFAULT '',
+                    creator TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    warning_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'Ok',
+                    added_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS track_chips (
+                    track_id INTEGER NOT NULL,
+                    chip_id INTEGER NOT NULL,
+                    variant INTEGER NOT NULL,
+                    instance INTEGER NOT NULL,
+                    clock_hz INTEGER NOT NULL,
+                    required_caps INTEGER NOT NULL,
+                    PRIMARY KEY (track_id, chip_id, variant, instance),
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_track_chips_lookup ON track_chips (chip_id, variant, instance);
+
+                CREATE TABLE IF NOT EXISTS track_analysis (
+                    track_id INTEGER PRIMARY KEY,
+                    config_hash TEXT NOT NULL,
+                    integrated_lufs REAL NOT NULL,
+                    true_peak_db REAL NOT NULL,
+                    sample_peak_db REAL NOT NULL,
+                    measured_ticks INTEGER NOT NULL,
+                    analyzed_at TEXT NOT NULL,
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS track_overrides (
+                    track_id INTEGER PRIMARY KEY,
+                    json_data TEXT NOT NULL,
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS playlists (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS playlist_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    playlist_id INTEGER NOT NULL,
+                    track_id INTEGER NOT NULL,
+                    position INTEGER NOT NULL,
+                    FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_playlist_items_order ON playlist_items (playlist_id, position);
+
+                CREATE TABLE IF NOT EXISTS eq_presets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    is_builtin INTEGER NOT NULL DEFAULT 0,
+                    preamp_db REAL NOT NULL DEFAULT 0,
+                    auto_preamp INTEGER NOT NULL DEFAULT 1,
+                    bands_json TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL
+                );
+                """;
+            cmd.ExecuteNonQuery();
+
+            SeedBuiltinEqPresets(conn);
+        }
+    }
+
+    private static void SeedBuiltinEqPresets(SqliteConnection conn)
+    {
+        using var check = conn.CreateCommand();
+        check.CommandText = "SELECT COUNT(*) FROM eq_presets WHERE is_builtin = 1;";
+        long count = (long)(check.ExecuteScalar() ?? 0L);
+        if (count > 0)
+            return;
+
+        int order = 0;
+        foreach (var preset in EqPreset.CreateBuiltins())
+        {
+            using var ins = conn.CreateCommand();
+            ins.CommandText = """
+                INSERT OR IGNORE INTO eq_presets (name, is_builtin, preamp_db, auto_preamp, bands_json, sort_order)
+                VALUES ($name, 1, $preamp, $auto, $bands, $order);
+                """;
+            ins.Parameters.AddWithValue("$name", preset.Name);
+            ins.Parameters.AddWithValue("$preamp", preset.PreampDb);
+            ins.Parameters.AddWithValue("$auto", preset.AutoPreamp ? 1 : 0);
+            ins.Parameters.AddWithValue("$bands", JsonSerializer.Serialize(preset.BandsDb, JsonOpts));
+            ins.Parameters.AddWithValue("$order", order++);
+            ins.ExecuteNonQuery();
+        }
+    }
+
+    public long UpsertTrack(TrackRecord track)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+
+            string fullPath = Path.GetFullPath(track.Path);
+            string now = DateTime.UtcNow.ToString("O");
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    INSERT INTO tracks (
+                        path, file_size, mtime_utc, vgm_version, ticks, loop_ticks,
+                        title_en, title_jp, game_en, game_jp, system_en, system_jp,
+                        author_en, author_jp, release_date, creator, notes,
+                        warning_count, status, added_at
+                    ) VALUES (
+                        $path, $size, $mtime, $ver, $ticks, $loop,
+                        $te, $tj, $ge, $gj, $se, $sj,
+                        $ae, $aj, $date, $creator, $notes,
+                        $warn, $status, $added
+                    )
+                    ON CONFLICT(path) DO UPDATE SET
+                        file_size = excluded.file_size,
+                        mtime_utc = excluded.mtime_utc,
+                        vgm_version = excluded.vgm_version,
+                        ticks = excluded.ticks,
+                        loop_ticks = excluded.loop_ticks,
+                        title_en = excluded.title_en,
+                        title_jp = excluded.title_jp,
+                        game_en = excluded.game_en,
+                        game_jp = excluded.game_jp,
+                        system_en = excluded.system_en,
+                        system_jp = excluded.system_jp,
+                        author_en = excluded.author_en,
+                        author_jp = excluded.author_jp,
+                        release_date = excluded.release_date,
+                        creator = excluded.creator,
+                        notes = excluded.notes,
+                        warning_count = excluded.warning_count,
+                        status = excluded.status
+                    RETURNING id;
+                    """;
+                cmd.Parameters.AddWithValue("$path", fullPath);
+                cmd.Parameters.AddWithValue("$size", track.FileSize);
+                cmd.Parameters.AddWithValue("$mtime", track.MtimeUtc);
+                cmd.Parameters.AddWithValue("$ver", (long)track.VgmVersion);
+                cmd.Parameters.AddWithValue("$ticks", (long)track.Ticks);
+                cmd.Parameters.AddWithValue("$loop", (long)track.LoopTicks);
+                cmd.Parameters.AddWithValue("$te", track.TitleEn);
+                cmd.Parameters.AddWithValue("$tj", track.TitleJp);
+                cmd.Parameters.AddWithValue("$ge", track.GameEn);
+                cmd.Parameters.AddWithValue("$gj", track.GameJp);
+                cmd.Parameters.AddWithValue("$se", track.SystemEn);
+                cmd.Parameters.AddWithValue("$sj", track.SystemJp);
+                cmd.Parameters.AddWithValue("$ae", track.AuthorEn);
+                cmd.Parameters.AddWithValue("$aj", track.AuthorJp);
+                cmd.Parameters.AddWithValue("$date", track.ReleaseDate);
+                cmd.Parameters.AddWithValue("$creator", track.Creator);
+                cmd.Parameters.AddWithValue("$notes", track.Notes);
+                cmd.Parameters.AddWithValue("$warn", track.WarningCount);
+                cmd.Parameters.AddWithValue("$status", track.Status);
+                cmd.Parameters.AddWithValue("$added", string.IsNullOrEmpty(track.AddedAt) ? now : track.AddedAt);
+
+                track.Id = Convert.ToInt64(cmd.ExecuteScalar());
+            }
+
+            using (var del = conn.CreateCommand())
+            {
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM track_chips WHERE track_id = $id;";
+                del.Parameters.AddWithValue("$id", track.Id);
+                del.ExecuteNonQuery();
+            }
+
+            foreach (var chip in track.Chips)
+            {
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = """
+                    INSERT OR REPLACE INTO track_chips (track_id, chip_id, variant, instance, clock_hz, required_caps)
+                    VALUES ($tid, $cid, $var, $inst, $clk, $caps);
+                    """;
+                ins.Parameters.AddWithValue("$tid", track.Id);
+                ins.Parameters.AddWithValue("$cid", (long)chip.ChipId);
+                ins.Parameters.AddWithValue("$var", (long)chip.Variant);
+                ins.Parameters.AddWithValue("$inst", (long)chip.Instance);
+                ins.Parameters.AddWithValue("$clk", (long)chip.ClockHz);
+                ins.Parameters.AddWithValue("$caps", (long)chip.RequiredCaps);
+                ins.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            return track.Id;
+        }
+    }
+
+    public TrackRecord? GetTrackByPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT t.id, t.path, t.file_size, t.mtime_utc, t.vgm_version, t.ticks, t.loop_ticks,
+                       t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
+                       t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
+                       t.warning_count, t.status, t.added_at,
+                       a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
+                       o.json_data
+                FROM tracks t
+                LEFT JOIN track_analysis a ON a.track_id = t.id
+                LEFT JOIN track_overrides o ON o.track_id = t.id
+                WHERE t.path = $path COLLATE NOCASE;
+                """;
+            cmd.Parameters.AddWithValue("$path", full);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+            var rec = ReadTrackRecord(reader, hasPlaylistItemId: false);
+            reader.Close();
+            LoadChipsForTracks(conn, [rec]);
+            return rec;
+        }
+    }
+
+    public void RemoveTrack(long trackId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM tracks WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", trackId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public List<TrackRecord> SearchTracks(TrackSearchQuery query)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+
+            var conditions = new List<string>();
+            string fromClause;
+            string selectPrefix;
+            string orderBy;
+
+            if (query.PlaylistId.HasValue)
+            {
+                selectPrefix = "pi.id AS playlist_item_id, ";
+                fromClause = """
+                    FROM playlist_items pi
+                    INNER JOIN tracks t ON t.id = pi.track_id
+                    LEFT JOIN track_analysis a ON a.track_id = t.id
+                    LEFT JOIN track_overrides o ON o.track_id = t.id
+                    """;
+                conditions.Add("pi.playlist_id = $playlistId");
+                cmd.Parameters.AddWithValue("$playlistId", query.PlaylistId.Value);
+                orderBy = "ORDER BY pi.position ASC, pi.id ASC";
+            }
+            else
+            {
+                selectPrefix = string.Empty;
+                fromClause = """
+                    FROM tracks t
+                    LEFT JOIN track_analysis a ON a.track_id = t.id
+                    LEFT JOIN track_overrides o ON o.track_id = t.id
+                    """;
+                orderBy = "ORDER BY t.id DESC";
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.Text))
+            {
+                conditions.Add("""
+                    (t.title_en LIKE $q OR t.title_jp LIKE $q OR
+                     t.game_en LIKE $q OR t.game_jp LIKE $q OR
+                     t.system_en LIKE $q OR t.system_jp LIKE $q OR
+                     t.author_en LIKE $q OR t.author_jp LIKE $q OR
+                     t.notes LIKE $q OR t.path LIKE $q)
+                    """);
+                cmd.Parameters.AddWithValue("$q", $"%{query.Text.Trim()}%");
+            }
+
+            if (query.ChipFilters.Count > 0)
+            {
+                var pairs = new List<string>();
+                for (int i = 0; i < query.ChipFilters.Count; i++)
+                {
+                    var cf = query.ChipFilters[i];
+                    pairs.Add($"(tc.chip_id = $cfC{i} AND tc.variant = $cfV{i})");
+                    cmd.Parameters.AddWithValue($"$cfC{i}", (long)cf.ChipId);
+                    cmd.Parameters.AddWithValue($"$cfV{i}", (long)cf.Variant);
+                }
+
+                string pairExpr = string.Join(" OR ", pairs);
+                if (query.MatchAllChips)
+                {
+                    conditions.Add($"""
+                        t.id IN (
+                            SELECT tc.track_id FROM track_chips tc
+                            WHERE {pairExpr}
+                            GROUP BY tc.track_id
+                            HAVING COUNT(DISTINCT (tc.chip_id * 65536 + tc.variant)) = {query.ChipFilters.Select(c => (c.ChipId, c.Variant)).Distinct().Count()}
+                        )
+                        """);
+                }
+                else
+                {
+                    conditions.Add($"""
+                        EXISTS (
+                            SELECT 1 FROM track_chips tc
+                            WHERE tc.track_id = t.id AND ({pairExpr})
+                        )
+                        """);
+                }
+            }
+
+            if (query.DualChipOnly)
+            {
+                conditions.Add("EXISTS (SELECT 1 FROM track_chips tc WHERE tc.track_id = t.id AND tc.instance >= 1)");
+            }
+
+            if (query.WarningsOnly)
+                conditions.Add("t.warning_count > 0");
+
+            if (query.OpnaOnly)
+                conditions.Add($"EXISTS (SELECT 1 FROM track_chips tc WHERE tc.track_id = t.id AND tc.chip_id = {(uint)VgmChipId.Ym2608})");
+
+            if (query.UnanalyzedOnly)
+                conditions.Add("a.track_id IS NULL");
+
+            string whereClause = conditions.Count > 0 ? "WHERE " + string.Join(" AND ", conditions) : string.Empty;
+
+            cmd.CommandText = $"""
+                SELECT {selectPrefix}
+                       t.id, t.path, t.file_size, t.mtime_utc, t.vgm_version, t.ticks, t.loop_ticks,
+                       t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
+                       t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
+                       t.warning_count, t.status, t.added_at,
+                       a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
+                       o.json_data
+                {fromClause}
+                {whereClause}
+                {orderBy};
+                """;
+
+            var results = new List<TrackRecord>();
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                    results.Add(ReadTrackRecord(reader, query.PlaylistId.HasValue));
+            }
+
+            LoadChipsForTracks(conn, results);
+
+            if (query.MissingOnly)
+                results = results.Where(r => r.IsMissing).ToList();
+
+            return results;
+        }
+    }
+
+    public void SaveAnalysis(TrackAnalysisRecord record)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO track_analysis (track_id, config_hash, integrated_lufs, true_peak_db, sample_peak_db, measured_ticks, analyzed_at)
+                VALUES ($tid, $hash, $lufs, $tp, $sp, $ticks, $at)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    config_hash = excluded.config_hash,
+                    integrated_lufs = excluded.integrated_lufs,
+                    true_peak_db = excluded.true_peak_db,
+                    sample_peak_db = excluded.sample_peak_db,
+                    measured_ticks = excluded.measured_ticks,
+                    analyzed_at = excluded.analyzed_at;
+                """;
+            cmd.Parameters.AddWithValue("$tid", record.TrackId);
+            cmd.Parameters.AddWithValue("$hash", record.ConfigHash);
+            cmd.Parameters.AddWithValue("$lufs", double.IsFinite(record.IntegratedLufs) ? record.IntegratedLufs : -99.0);
+            cmd.Parameters.AddWithValue("$tp", double.IsFinite(record.TruePeakDb) ? record.TruePeakDb : -180.0);
+            cmd.Parameters.AddWithValue("$sp", double.IsFinite(record.SamplePeakDb) ? record.SamplePeakDb : -180.0);
+            cmd.Parameters.AddWithValue("$ticks", (long)record.MeasuredTicks);
+            cmd.Parameters.AddWithValue("$at", record.AnalyzedAt);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void SaveOverride(TrackOverrideRecord ov)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO track_overrides (track_id, json_data)
+                VALUES ($tid, $json)
+                ON CONFLICT(track_id) DO UPDATE SET json_data = excluded.json_data;
+                """;
+            cmd.Parameters.AddWithValue("$tid", ov.TrackId);
+            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(ov, JsonOpts));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteOverride(long trackId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM track_overrides WHERE track_id = $tid;";
+            cmd.Parameters.AddWithValue("$tid", trackId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public List<PlaylistRecord> GetPlaylists()
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT p.id, p.name, p.sort_order, COUNT(pi.id) AS item_count
+                FROM playlists p
+                LEFT JOIN playlist_items pi ON pi.playlist_id = p.id
+                GROUP BY p.id
+                ORDER BY p.sort_order ASC, p.id ASC;
+                """;
+            var list = new List<PlaylistRecord>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add(new PlaylistRecord(r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3)));
+            return list;
+        }
+    }
+
+    public long CreatePlaylist(string name)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            string now = DateTime.UtcNow.ToString("O");
+            using var maxCmd = conn.CreateCommand();
+            maxCmd.CommandText = "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM playlists;";
+            int nextOrder = Convert.ToInt32(maxCmd.ExecuteScalar());
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO playlists (name, sort_order, created_at, updated_at)
+                VALUES ($name, $order, $now, $now)
+                RETURNING id;
+                """;
+            cmd.Parameters.AddWithValue("$name", name.Trim());
+            cmd.Parameters.AddWithValue("$order", nextOrder);
+            cmd.Parameters.AddWithValue("$now", now);
+            return Convert.ToInt64(cmd.ExecuteScalar());
+        }
+    }
+
+    public void RenamePlaylist(long id, string newName)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE playlists SET name = $name, updated_at = $now WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$name", newName.Trim());
+            cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public long DuplicatePlaylist(long sourceId, string newName)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+            string now = DateTime.UtcNow.ToString("O");
+
+            long newId;
+            using (var maxCmd = conn.CreateCommand())
+            {
+                maxCmd.Transaction = tx;
+                maxCmd.CommandText = "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM playlists;";
+                int nextOrder = Convert.ToInt32(maxCmd.ExecuteScalar());
+
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = """
+                    INSERT INTO playlists (name, sort_order, created_at, updated_at)
+                    VALUES ($name, $order, $now, $now)
+                    RETURNING id;
+                    """;
+                ins.Parameters.AddWithValue("$name", newName.Trim());
+                ins.Parameters.AddWithValue("$order", nextOrder);
+                ins.Parameters.AddWithValue("$now", now);
+                newId = Convert.ToInt64(ins.ExecuteScalar());
+            }
+
+            using (var copy = conn.CreateCommand())
+            {
+                copy.Transaction = tx;
+                copy.CommandText = """
+                    INSERT INTO playlist_items (playlist_id, track_id, position)
+                    SELECT $newId, track_id, position FROM playlist_items
+                    WHERE playlist_id = $srcId
+                    ORDER BY position ASC, id ASC;
+                    """;
+                copy.Parameters.AddWithValue("$newId", newId);
+                copy.Parameters.AddWithValue("$srcId", sourceId);
+                copy.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            return newId;
+        }
+    }
+
+    public void DeletePlaylist(long id)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM playlists WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void AddPlaylistItems(long playlistId, IReadOnlyList<long> trackIds)
+    {
+        if (trackIds.Count == 0)
+            return;
+
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+
+            int pos;
+            using (var posCmd = conn.CreateCommand())
+            {
+                posCmd.Transaction = tx;
+                posCmd.CommandText = "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id = $pid;";
+                posCmd.Parameters.AddWithValue("$pid", playlistId);
+                pos = Convert.ToInt32(posCmd.ExecuteScalar());
+            }
+
+            foreach (long tid in trackIds)
+            {
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = "INSERT INTO playlist_items (playlist_id, track_id, position) VALUES ($pid, $tid, $pos);";
+                ins.Parameters.AddWithValue("$pid", playlistId);
+                ins.Parameters.AddWithValue("$tid", tid);
+                ins.Parameters.AddWithValue("$pos", pos++);
+                ins.ExecuteNonQuery();
+            }
+
+            using (var upd = conn.CreateCommand())
+            {
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE playlists SET updated_at = $now WHERE id = $pid;";
+                upd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+                upd.Parameters.AddWithValue("$pid", playlistId);
+                upd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+    }
+
+    public void RemovePlaylistItem(long playlistItemId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM playlist_items WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", playlistItemId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void ReorderPlaylistItems(long playlistId, IReadOnlyList<long> orderedItemIds)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+
+            for (int i = 0; i < orderedItemIds.Count; i++)
+            {
+                using var upd = conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE playlist_items SET position = $pos WHERE id = $id AND playlist_id = $pid;";
+                upd.Parameters.AddWithValue("$pos", i);
+                upd.Parameters.AddWithValue("$id", orderedItemIds[i]);
+                upd.Parameters.AddWithValue("$pid", playlistId);
+                upd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+    }
+
+    public List<EqPreset> GetEqPresets()
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT name, is_builtin, preamp_db, auto_preamp, bands_json FROM eq_presets ORDER BY is_builtin DESC, sort_order ASC, name ASC;";
+            var list = new List<EqPreset>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var bands = JsonSerializer.Deserialize<double[]>(r.GetString(4), JsonOpts) ?? new double[BiquadEq15.BandCount];
+                if (bands.Length != BiquadEq15.BandCount)
+                {
+                    var fixedBands = new double[BiquadEq15.BandCount];
+                    Array.Copy(bands, fixedBands, Math.Min(bands.Length, BiquadEq15.BandCount));
+                    bands = fixedBands;
+                }
+                list.Add(new EqPreset(r.GetString(0), r.GetInt32(1) != 0, r.GetDouble(2), r.GetInt32(3) != 0, bands));
+            }
+            return list;
+        }
+    }
+
+    public void SaveEqPreset(EqPreset preset)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO eq_presets (name, is_builtin, preamp_db, auto_preamp, bands_json, sort_order)
+                VALUES ($name, $builtin, $preamp, $auto, $bands, 100)
+                ON CONFLICT(name) DO UPDATE SET
+                    preamp_db = excluded.preamp_db,
+                    auto_preamp = excluded.auto_preamp,
+                    bands_json = excluded.bands_json;
+                """;
+            cmd.Parameters.AddWithValue("$name", preset.Name.Trim());
+            cmd.Parameters.AddWithValue("$builtin", preset.IsBuiltin ? 1 : 0);
+            cmd.Parameters.AddWithValue("$preamp", preset.PreampDb);
+            cmd.Parameters.AddWithValue("$auto", preset.AutoPreamp ? 1 : 0);
+            cmd.Parameters.AddWithValue("$bands", JsonSerializer.Serialize(preset.BandsDb, JsonOpts));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void RenameEqPreset(string oldName, string newName)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE eq_presets SET name = $new WHERE name = $old AND is_builtin = 0;";
+            cmd.Parameters.AddWithValue("$old", oldName);
+            cmd.Parameters.AddWithValue("$new", newName.Trim());
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteEqPreset(string name)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM eq_presets WHERE name = $name AND is_builtin = 0;";
+            cmd.Parameters.AddWithValue("$name", name);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public AppSettings LoadSettings()
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value_json FROM settings WHERE key = 'app_settings';";
+            object? obj = cmd.ExecuteScalar();
+            if (obj is string json)
+            {
+                var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts);
+                if (loaded is not null)
+                {
+                    if (loaded.EqBandsDb.Length != BiquadEq15.BandCount)
+                    {
+                        var bands = new double[BiquadEq15.BandCount];
+                        Array.Copy(loaded.EqBandsDb, bands, Math.Min(loaded.EqBandsDb.Length, BiquadEq15.BandCount));
+                        loaded.EqBandsDb = bands;
+                    }
+                    return loaded;
+                }
+            }
+            return new AppSettings();
+        }
+    }
+
+    public void SaveSettings(AppSettings settings)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO settings (key, value_json) VALUES ('app_settings', $json)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;
+                """;
+            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(settings, JsonOpts));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public static TrackPlaybackSettings ResolvePlaybackSettings(TrackRecord track, AppSettings app)
+    {
+        var ov = track.Override;
+
+        var mergedBanks = new BankSettings
+        {
+            OpnaRhythmPath = ov?.OpnaRhythmPath ?? app.Banks.OpnaRhythmPath,
+            CheckOpnaCrc = ov?.CheckOpnaCrc ?? app.Banks.CheckOpnaCrc,
+            OpnaCrc32 = ov?.OpnaCrc32 ?? app.Banks.OpnaCrc32,
+            OpllMelodyPath = ov?.OpllMelodyPath ?? app.Banks.OpllMelodyPath,
+            OpllRhythmPath = ov?.OpllRhythmPath ?? app.Banks.OpllRhythmPath,
+            OpllBankPath = ov?.OpllBankPath ?? app.Banks.OpllBankPath,
+            Vrc7MelodyPath = ov?.Vrc7MelodyPath ?? app.Banks.Vrc7MelodyPath,
+            MelodyMode = ov?.MelodyMode ?? app.Banks.MelodyMode,
+        };
+
+        var mergedCores = AppSettings.ParseChipKeyChoices(app.CoreChoices);
+        if (ov?.CoreChoices is not null)
+        {
+            foreach (var (k, v) in AppSettings.ParseChipKeyChoices(ov.CoreChoices))
+                mergedCores[k] = v;
+        }
+
+        var draft = new TrackPlaybackSettings
+        {
+            FilePath = track.Path,
+            ParseMode = ov?.ParseMode ?? app.DefaultParseMode,
+            LoopMode = ov?.LoopMode ?? app.DefaultLoopMode,
+            Repeats = ov?.Repeats ?? app.DefaultRepeats,
+            FadeSeconds = ov?.FadeSeconds ?? app.DefaultFadeSeconds,
+            SampleRate = app.SampleRate,
+            TargetLufs = ov?.TargetLufs ?? app.TargetLufs,
+            MeasuredLufs = null,
+            Banks = mergedBanks,
+            CoreChoices = mergedCores,
+        };
+
+        string currentHash = draft.ComputeAnalysisConfigHash();
+        double? validMeasured = track.Analysis is not null &&
+            string.Equals(track.Analysis.ConfigHash, currentHash, StringComparison.Ordinal) &&
+            track.Analysis.IntegratedLufs > -70.0
+                ? track.Analysis.IntegratedLufs
+                : null;
+
+        return draft with { MeasuredLufs = validMeasured };
+    }
+
+    public void Dispose()
+    {
+        // Connections are short-lived and disposed per operation.
+    }
+
+    private static TrackRecord ReadTrackRecord(SqliteDataReader r, bool hasPlaylistItemId)
+    {
+        int o = hasPlaylistItemId ? 1 : 0;
+        var rec = new TrackRecord
+        {
+            PlaylistItemId = hasPlaylistItemId ? r.GetInt64(0) : null,
+            Id = r.GetInt64(o + 0),
+            Path = r.GetString(o + 1),
+            FileSize = r.GetInt64(o + 2),
+            MtimeUtc = r.GetString(o + 3),
+            VgmVersion = (uint)r.GetInt64(o + 4),
+            Ticks = (ulong)r.GetInt64(o + 5),
+            LoopTicks = (ulong)r.GetInt64(o + 6),
+            TitleEn = r.GetString(o + 7),
+            TitleJp = r.GetString(o + 8),
+            GameEn = r.GetString(o + 9),
+            GameJp = r.GetString(o + 10),
+            SystemEn = r.GetString(o + 11),
+            SystemJp = r.GetString(o + 12),
+            AuthorEn = r.GetString(o + 13),
+            AuthorJp = r.GetString(o + 14),
+            ReleaseDate = r.GetString(o + 15),
+            Creator = r.GetString(o + 16),
+            Notes = r.GetString(o + 17),
+            WarningCount = r.GetInt32(o + 18),
+            Status = r.GetString(o + 19),
+            AddedAt = r.GetString(o + 20),
+        };
+
+        if (!r.IsDBNull(o + 21))
+        {
+            rec.Analysis = new TrackAnalysisRecord(
+                rec.Id,
+                r.GetString(o + 21),
+                r.GetDouble(o + 22),
+                r.GetDouble(o + 23),
+                r.GetDouble(o + 24),
+                (ulong)r.GetInt64(o + 25),
+                r.GetString(o + 26));
+        }
+
+        if (!r.IsDBNull(o + 27))
+        {
+            rec.Override = JsonSerializer.Deserialize<TrackOverrideRecord>(r.GetString(o + 27), JsonOpts);
+        }
+
+        return rec;
+    }
+
+    private static void LoadChipsForTracks(SqliteConnection conn, List<TrackRecord> tracks)
+    {
+        if (tracks.Count == 0)
+            return;
+
+        var map = tracks.ToDictionary(t => t.Id);
+        // Load in chunks to avoid SQLite parameter limits
+        const int batchSize = 500;
+        for (int i = 0; i < tracks.Count; i += batchSize)
+        {
+            var batch = tracks.GetRange(i, Math.Min(batchSize, tracks.Count - i));
+            using var cmd = conn.CreateCommand();
+            var names = new string[batch.Count];
+            for (int j = 0; j < batch.Count; j++)
+            {
+                names[j] = $"$id{j}";
+                cmd.Parameters.AddWithValue(names[j], batch[j].Id);
+            }
+            cmd.CommandText = $"""
+                SELECT track_id, chip_id, variant, instance, clock_hz, required_caps
+                FROM track_chips
+                WHERE track_id IN ({string.Join(",", names)})
+                ORDER BY chip_id ASC, instance ASC;
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                long tid = r.GetInt64(0);
+                if (map.TryGetValue(tid, out var tr))
+                {
+                    tr.Chips.Add(new TrackChipRecord(
+                        (uint)r.GetInt64(1),
+                        (uint)r.GetInt64(2),
+                        (uint)r.GetInt64(3),
+                        (ulong)r.GetInt64(4),
+                        (ulong)r.GetInt64(5)));
+                }
+            }
+        }
+    }
+}

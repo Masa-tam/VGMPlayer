@@ -1,0 +1,761 @@
+using System.Collections.Concurrent;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.Core;
+
+public sealed class PlaybackEngine : IDisposable
+{
+    private const int RenderChunkFrames = 512;
+
+    private readonly IAudioOutput _audioOutput;
+    private readonly PcmRingBuffer _ringBuffer = new(32768);
+    private readonly ConcurrentQueue<Action> _commands = new();
+    private readonly AutoResetEvent _signal = new(false);
+    private readonly Thread _renderThread;
+    private readonly object _snapshotLock = new();
+
+    private volatile bool _disposed;
+    private volatile bool _stopRequested;
+    private double? _pendingSeekSeconds;
+    private readonly object _seekLock = new();
+
+    // Audio settings
+    private string? _deviceId;
+    private int _latencyMs = 100;
+    private uint _sampleRate = 48000;
+
+    // Render-thread owned state
+    private VgmPlayerHandle? _player;
+    private AudioDspPipeline _dsp = new(48000);
+    private TrackPlaybackSettings? _currentSettings;
+    private VgmInfo? _currentInfo;
+    private ResolvedPlaybackPlan? _currentPlan;
+    private List<ChipTrackState> _tracks = [];
+    private float[] _masterChunk = new float[RenderChunkFrames * 2];
+    private PlaybackStatus _status = PlaybackStatus.Stopped;
+    private bool _audioActive;
+    private bool _endNotified;
+    private long _startFrame;
+    private long _generatedFrame;
+    private string? _lastError;
+    private IReadOnlyList<VgmDiagnosticInfo> _warnings = [];
+
+    // Cached desired DSP parameters
+    private EqConfiguration _eqConfig = EqConfiguration.Flat;
+    private bool _loudnessEnabled = true;
+    private double _targetLufs = -18.0;
+    private double _maxBoostDb = 12.0;
+    private float _masterVolume = 1.0f;
+
+    private VisualizerSnapshot _snapshot;
+
+    public event Action? TrackEnded;
+    public event Action<string>? ErrorOccurred;
+
+    private sealed class ChipTrackState
+    {
+        public required VgmChipKey Key { get; init; }
+        public required string DisplayName { get; init; }
+        public required string CoreId { get; init; }
+        public required string CoreVersion { get; init; }
+        public required ulong ClockHz { get; init; }
+        public double Gain { get; set; } = 1.0;
+        public bool Mute { get; set; }
+        public bool Solo { get; set; }
+        public required float[] TapBuffer { get; init; }
+        public float PeakL { get; set; }
+        public float PeakR { get; set; }
+        public float RmsL { get; set; }
+        public float RmsR { get; set; }
+    }
+
+    public PlaybackEngine(IAudioOutput audioOutput)
+    {
+        _audioOutput = audioOutput;
+        _snapshot = CreateEmptySnapshot();
+        _renderThread = new Thread(RenderLoop)
+        {
+            Name = "VGMPlayer.RenderThread",
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal,
+        };
+        _renderThread.Start();
+    }
+
+    public VisualizerSnapshot GetSnapshot()
+    {
+        lock (_snapshotLock)
+            return _snapshot;
+    }
+
+    public IReadOnlyDictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)> GetCurrentChipControls()
+    {
+        var snap = GetSnapshot();
+        var dict = new Dictionary<VgmChipKey, (double, bool, bool)>();
+        foreach (var c in snap.Chips)
+            dict[c.Key] = (c.Gain, c.Mute, c.Solo);
+        return dict;
+    }
+
+    public void Play(TrackPlaybackSettings settings)
+    {
+        Enqueue(() => LoadAndPlayInternal(settings));
+    }
+
+    public void Pause()
+    {
+        Enqueue(() =>
+        {
+            if (_status != PlaybackStatus.Playing)
+                return;
+            _audioOutput.Pause();
+            _status = PlaybackStatus.Paused;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void Resume()
+    {
+        Enqueue(() =>
+        {
+            if (_status != PlaybackStatus.Paused || _player is null)
+                return;
+            _audioOutput.Resume();
+            _status = PlaybackStatus.Playing;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void TogglePause()
+    {
+        Enqueue(() =>
+        {
+            if (_status == PlaybackStatus.Playing)
+            {
+                _audioOutput.Pause();
+                _status = PlaybackStatus.Paused;
+            }
+            else if (_status == PlaybackStatus.Paused && _player is not null)
+            {
+                _audioOutput.Resume();
+                _status = PlaybackStatus.Playing;
+            }
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void Stop()
+    {
+        Enqueue(() =>
+        {
+            StopInternal();
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SeekSeconds(double seconds)
+    {
+        lock (_seekLock)
+            _pendingSeekSeconds = Math.Max(0.0, double.IsFinite(seconds) ? seconds : 0.0);
+        _signal.Set();
+    }
+
+    public void SetMasterVolume(float linearVolume)
+    {
+        Enqueue(() =>
+        {
+            _masterVolume = Math.Clamp(linearVolume, 0f, 2f);
+            _dsp.SetMasterVolume(_masterVolume, immediate: false);
+        });
+    }
+
+    public void SetEqConfiguration(EqConfiguration config)
+    {
+        var copy = config.DeepCopy();
+        Enqueue(() =>
+        {
+            _eqConfig = copy;
+            _dsp.ConfigureEq(_eqConfig);
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetLoudnessSettings(bool enabled, double targetLufs, double maxBoostDb = 12.0)
+    {
+        Enqueue(() =>
+        {
+            _loudnessEnabled = enabled;
+            _targetLufs = targetLufs;
+            _maxBoostDb = maxBoostDb;
+            double effectiveTarget = _currentSettings?.TargetLufs ?? targetLufs;
+            _dsp.ConfigureLoudness(_loudnessEnabled, effectiveTarget, _currentSettings?.MeasuredLufs, _maxBoostDb);
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void UpdateCurrentTrackLoudness(string filePath, double targetLufs, double? measuredLufs)
+    {
+        Enqueue(() =>
+        {
+            if (_currentSettings is null ||
+                !string.Equals(_currentSettings.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _currentSettings = _currentSettings with
+            {
+                TargetLufs = targetLufs,
+                MeasuredLufs = measuredLufs,
+            };
+            _dsp.ConfigureLoudness(_loudnessEnabled, targetLufs, measuredLufs, _maxBoostDb);
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetChipGain(VgmChipKey key, double gain)
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            var tr = _tracks.FirstOrDefault(t => t.Key == key);
+            if (tr is null)
+                return;
+            double g = Math.Clamp(double.IsFinite(gain) ? gain : 1.0, 0.0, 4.0);
+            _player.SetTrackControl(key, VgmControlField.Gain, g);
+            tr.Gain = g;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetChipMute(VgmChipKey key, bool mute)
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            var tr = _tracks.FirstOrDefault(t => t.Key == key);
+            if (tr is null)
+                return;
+            _player.SetTrackControl(key, VgmControlField.Mute, mute ? 1.0 : 0.0);
+            tr.Mute = mute;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetChipSolo(VgmChipKey key, bool solo)
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            var tr = _tracks.FirstOrDefault(t => t.Key == key);
+            if (tr is null)
+                return;
+            _player.SetTrackControl(key, VgmControlField.Solo, solo ? 1.0 : 0.0);
+            tr.Solo = solo;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void ConfigureAudioOutput(string? deviceId, uint sampleRate, int latencyMs)
+    {
+        Enqueue(() =>
+        {
+            bool rateChanged = sampleRate != _sampleRate;
+            bool deviceOrLatencyChanged = !string.Equals(deviceId, _deviceId, StringComparison.Ordinal) || latencyMs != _latencyMs;
+
+            _deviceId = deviceId;
+            _sampleRate = sampleRate;
+            _latencyMs = Math.Clamp(latencyMs, 20, 500);
+
+            if (_player is null || _currentSettings is null || _status == PlaybackStatus.Stopped)
+                return;
+
+            double currentSec = GetAudiblePositionSeconds();
+            bool wasPaused = _status == PlaybackStatus.Paused;
+
+            if (rateChanged)
+            {
+                var updated = _currentSettings with { SampleRate = sampleRate };
+                LoadAndPlayInternal(updated);
+                if (_player is not null && currentSec > 0.05)
+                    PerformSeekInternal(currentSec);
+                if (wasPaused && _status == PlaybackStatus.Playing)
+                {
+                    _audioOutput.Pause();
+                    _status = PlaybackStatus.Paused;
+                }
+            }
+            else if (deviceOrLatencyChanged)
+            {
+                _audioOutput.Stop();
+                _audioActive = false;
+                if (!wasPaused && _status == PlaybackStatus.Playing)
+                {
+                    _audioOutput.Start(_ringBuffer, _sampleRate, _deviceId, _latencyMs);
+                    _audioActive = true;
+                }
+            }
+
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _stopRequested = true;
+        _signal.Set();
+        _renderThread.Join(TimeSpan.FromSeconds(5));
+        _signal.Dispose();
+        _audioOutput.Dispose();
+    }
+
+    private void Enqueue(Action action)
+    {
+        if (_disposed)
+            return;
+        _commands.Enqueue(action);
+        _signal.Set();
+    }
+
+    private void RenderLoop()
+    {
+        long lastPublishTick = 0;
+
+        try
+        {
+            while (!_stopRequested)
+            {
+                while (_commands.TryDequeue(out var cmd))
+                {
+                    try
+                    {
+                        cmd();
+                    }
+                    catch (Exception ex)
+                    {
+                        HandlePlaybackError(ex);
+                    }
+                }
+
+                double? seekTarget = null;
+                lock (_seekLock)
+                {
+                    if (_pendingSeekSeconds.HasValue)
+                    {
+                        seekTarget = _pendingSeekSeconds;
+                        _pendingSeekSeconds = null;
+                    }
+                }
+
+                if (seekTarget.HasValue && _player is not null)
+                {
+                    try
+                    {
+                        PerformSeekInternal(seekTarget.Value);
+                    }
+                    catch (Exception ex)
+                    {
+                        HandlePlaybackError(ex);
+                    }
+                }
+
+                if (_status == PlaybackStatus.Playing && _player is not null)
+                {
+                    try
+                    {
+                        FillBufferStep();
+                    }
+                    catch (Exception ex)
+                    {
+                        HandlePlaybackError(ex);
+                    }
+
+                    if (_ringBuffer.Ended && !_endNotified && _ringBuffer.BufferedFrames == 0)
+                    {
+                        _endNotified = true;
+                        _audioOutput.Stop();
+                        _audioActive = false;
+                        _status = PlaybackStatus.Stopped;
+                        PublishSnapshot(force: true);
+                        Task.Run(() => TrackEnded?.Invoke());
+                    }
+                }
+
+                long now = Environment.TickCount64;
+                if (now - lastPublishTick >= 16) // ~60 Hz UI snapshots
+                {
+                    if (_status == PlaybackStatus.Playing)
+                        PublishSnapshot(force: false);
+                    lastPublishTick = now;
+                }
+
+                bool needImmediateWork = !_commands.IsEmpty ||
+                    (_status == PlaybackStatus.Playing && !_ringBuffer.Ended && _ringBuffer.AvailableToWrite() >= RenderChunkFrames);
+
+                if (!needImmediateWork)
+                    _signal.WaitOne(_status == PlaybackStatus.Playing ? 4 : 20);
+            }
+        }
+        finally
+        {
+            StopInternal();
+        }
+    }
+
+    private void LoadAndPlayInternal(TrackPlaybackSettings settings)
+    {
+        StopInternal();
+        _lastError = null;
+        _endNotified = false;
+
+        byte[] data = File.ReadAllBytes(settings.FilePath);
+        var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
+        var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+
+        var effectiveSettings = settings with { SampleRate = _sampleRate };
+        var player = new VgmPlayerHandle();
+        try
+        {
+            player.AddStandard();
+            player.Probe(data, effectiveSettings.ParseMode, limits);
+            var info = player.GetInfo();
+            var plan = LoopOptionsBuilder.Build(info, headerLoop, effectiveSettings, limits, defaults);
+
+            ExternalBankLoader.ApplyCoreChoices(player, effectiveSettings.CoreChoices);
+            ExternalBankLoader.ApplyTo(player, plan.OpenConfig, effectiveSettings.Banks);
+            player.Open(plan.OpenConfig);
+
+            var trackInfos = player.GetTracks();
+            _tracks = trackInfos.Select(t => new ChipTrackState
+            {
+                Key = t.Key,
+                DisplayName = t.Core.DisplayName,
+                CoreId = t.Core.Id,
+                CoreVersion = t.Core.Version,
+                ClockHz = t.ClockHz,
+                Gain = t.Gain,
+                Mute = t.Mute,
+                Solo = t.Solo,
+                TapBuffer = new float[RenderChunkFrames * 2],
+            }).ToList();
+
+            _warnings = player.GetWarnings();
+            _player = player;
+            _currentSettings = effectiveSettings;
+            _currentInfo = info;
+            _currentPlan = plan;
+
+            _dsp.SetSampleRate(_sampleRate);
+            _dsp.ConfigureEq(_eqConfig);
+            _dsp.ConfigureLoudness(_loudnessEnabled, effectiveSettings.TargetLufs, effectiveSettings.MeasuredLufs, _maxBoostDb);
+            _dsp.SetMasterVolume(_masterVolume, immediate: true);
+            _dsp.SetLimiter(true, -1.0);
+
+            _startFrame = 0;
+            _generatedFrame = 0;
+            _ringBuffer.Reset(0);
+            _status = PlaybackStatus.Playing;
+
+            // Pre-fill ring buffer before starting the device
+            FillBufferInitial();
+            _audioOutput.Start(_ringBuffer, _sampleRate, _deviceId, _latencyMs);
+            _audioActive = true;
+            PublishSnapshot(force: true);
+        }
+        catch
+        {
+            player.Dispose();
+            throw;
+        }
+    }
+
+    private void PerformSeekInternal(double seconds)
+    {
+        if (_player is null || _currentInfo is null)
+            return;
+
+        bool wasPaused = _status == PlaybackStatus.Paused;
+        if (_audioActive)
+        {
+            _audioOutput.Stop();
+            _audioActive = false;
+        }
+
+        ulong targetFrame = (ulong)Math.Floor(Math.Max(0.0, seconds) * _sampleRate);
+        var pos = _player.GetPosition();
+        if (pos.HasTotal && targetFrame > pos.TotalFrames)
+            targetFrame = pos.TotalFrames;
+
+        _player.Seek(targetFrame);
+        _dsp.ResetStateForSeek();
+        foreach (var t in _tracks)
+            t.PeakL = t.PeakR = t.RmsL = t.RmsR = 0f;
+
+        _startFrame = (long)targetFrame;
+        _generatedFrame = (long)targetFrame;
+        _endNotified = false;
+        _ringBuffer.Reset(_startFrame);
+
+        if (!wasPaused)
+        {
+            FillBufferInitial();
+            _audioOutput.Start(_ringBuffer, _sampleRate, _deviceId, _latencyMs);
+            _audioActive = true;
+            _status = PlaybackStatus.Playing;
+        }
+        else
+        {
+            _status = PlaybackStatus.Paused;
+        }
+
+        PublishSnapshot(force: true);
+    }
+
+    private void StopInternal()
+    {
+        if (_audioActive)
+        {
+            _audioOutput.Stop();
+            _audioActive = false;
+        }
+
+        _player?.Dispose();
+        _player = null;
+        _tracks.Clear();
+        _warnings = [];
+        _currentInfo = null;
+        _currentPlan = null;
+        _startFrame = 0;
+        _generatedFrame = 0;
+        _endNotified = false;
+        _ringBuffer.Reset(0);
+        _dsp.ResetMeters();
+        if (_status != PlaybackStatus.Error)
+            _status = PlaybackStatus.Stopped;
+    }
+
+    private void FillBufferInitial()
+    {
+        // Pre-fill up to ~latencyMs + 2 chunks, capped to ring capacity
+        int targetPreFill = Math.Min(_ringBuffer.CapacityFrames - RenderChunkFrames,
+            Math.Max(RenderChunkFrames * 4, (int)(_sampleRate * _latencyMs / 1000) * 2));
+
+        while (!_ringBuffer.Ended && _ringBuffer.BufferedFrames < targetPreFill && _ringBuffer.AvailableToWrite() >= RenderChunkFrames)
+            PullOneChunk();
+    }
+
+    private void FillBufferStep()
+    {
+        if (_ringBuffer.Ended)
+            return;
+
+        // Keep buffer filled just enough for smooth playback + responsive metering
+        int desiredFill = Math.Min(_ringBuffer.CapacityFrames - RenderChunkFrames,
+            Math.Max(RenderChunkFrames * 4, (int)(_sampleRate * _latencyMs / 1000) * 2));
+
+        int pulls = 0;
+        while (!_ringBuffer.Ended && _ringBuffer.BufferedFrames < desiredFill && _ringBuffer.AvailableToWrite() >= RenderChunkFrames && pulls < 8)
+        {
+            PullOneChunk();
+            pulls++;
+        }
+    }
+
+    private void PullOneChunk()
+    {
+        if (_player is null)
+            return;
+
+        ulong frames;
+        if (_tracks.Count > 0)
+        {
+            var taps = new VgmTapRequest[_tracks.Count];
+            for (int i = 0; i < _tracks.Count; i++)
+            {
+                taps[i] = new VgmTapRequest(_tracks[i].Key, VgmTapPoint.After, _tracks[i].TapBuffer, RenderChunkFrames);
+            }
+            frames = _player.PullWithTaps(_masterChunk, RenderChunkFrames, taps);
+        }
+        else
+        {
+            frames = _player.Pull(_masterChunk, RenderChunkFrames);
+        }
+
+        if (frames == 0)
+        {
+            _ringBuffer.Ended = true;
+            return;
+        }
+
+        int n = (int)frames;
+        UpdateChipMeters(n);
+
+        _dsp.Process(_masterChunk, n, updateMeters: true);
+        _ringBuffer.Write(_masterChunk, n);
+        _generatedFrame += n;
+    }
+
+    private void UpdateChipMeters(int frames)
+    {
+        foreach (var tr in _tracks)
+        {
+            float pL = 0f, pR = 0f;
+            double sL = 0.0, sR = 0.0;
+            float[] buf = tr.TapBuffer;
+            for (int f = 0; f < frames; f++)
+            {
+                float l = buf[f * 2];
+                float r = buf[f * 2 + 1];
+                float al = Math.Abs(l);
+                float ar = Math.Abs(r);
+                if (al > pL) pL = al;
+                if (ar > pR) pR = ar;
+                sL += l * l;
+                sR += r * r;
+            }
+            float rL = (float)Math.Sqrt(sL / frames);
+            float rR = (float)Math.Sqrt(sR / frames);
+
+            tr.PeakL = pL > tr.PeakL ? pL : tr.PeakL * 0.7f + pL * 0.3f;
+            tr.PeakR = pR > tr.PeakR ? pR : tr.PeakR * 0.7f + pR * 0.3f;
+            tr.RmsL = rL > tr.RmsL ? rL : tr.RmsL * 0.75f + rL * 0.25f;
+            tr.RmsR = rR > tr.RmsR ? rR : tr.RmsR * 0.75f + rR * 0.25f;
+        }
+    }
+
+    private void HandlePlaybackError(Exception ex)
+    {
+        _lastError = ex.Message;
+        _status = PlaybackStatus.Error;
+        StopInternal();
+        PublishSnapshot(force: true);
+        Task.Run(() => ErrorOccurred?.Invoke(ex.Message));
+    }
+
+    private double GetAudiblePositionSeconds()
+    {
+        if (_sampleRate == 0)
+            return 0.0;
+        long devDelayFrames = (long)_sampleRate * _latencyMs / 1000;
+        long played = _ringBuffer.ReadFrames;
+        long audible = played > _startFrame + devDelayFrames ? played - devDelayFrames : _startFrame;
+        return (double)audible / _sampleRate;
+    }
+
+    private void PublishSnapshot(bool force)
+    {
+        if (!force && _status == PlaybackStatus.Paused)
+            return;
+
+        bool hasTotal = false;
+        double? totalSeconds = null;
+        bool fading = false;
+        ulong loops = 0;
+
+        if (_player is not null && _currentPlan is not null)
+        {
+            try
+            {
+                var pos = _player.GetPosition();
+                hasTotal = pos.HasTotal;
+                totalSeconds = pos.HasTotal ? (double)pos.TotalFrames / _sampleRate : null;
+                fading = pos.Fading;
+                loops = pos.CompletedLoops;
+            }
+            catch
+            {
+                // Keep defaults on shutdown race
+            }
+        }
+
+        _dsp.CaptureMeters(
+            out float pLDb, out float pRDb,
+            out float hLDb, out float hRDb,
+            out float rLDb, out float rRDb,
+            out bool clipped,
+            out float[] specDb, out float[] specHoldDb,
+            out float[] waveL, out float[] waveR);
+
+        var chipViews = _tracks.Select(t => new ChipTrackView(
+            t.Key,
+            t.DisplayName,
+            t.CoreId,
+            t.CoreVersion,
+            t.ClockHz,
+            t.Gain,
+            t.Mute,
+            t.Solo,
+            AudioDspPipeline.LinearToDb(t.PeakL),
+            AudioDspPipeline.LinearToDb(t.PeakR),
+            AudioDspPipeline.LinearToDb(t.RmsL),
+            AudioDspPipeline.LinearToDb(t.RmsR))).ToList();
+
+        string title = _currentInfo is not null
+            ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
+            : string.Empty;
+        string game = _currentInfo is not null
+            ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn)
+            : string.Empty;
+        string author = _currentInfo is not null
+            ? FirstNonEmpty(_currentInfo.AuthorJp, _currentInfo.AuthorEn)
+            : string.Empty;
+
+        var snap = new VisualizerSnapshot(
+            _status,
+            _currentSettings?.FilePath,
+            title,
+            game,
+            author,
+            _sampleRate,
+            GetAudiblePositionSeconds(),
+            totalSeconds,
+            hasTotal,
+            fading,
+            loops,
+            pLDb,
+            pRDb,
+            hLDb,
+            hRDb,
+            rLDb,
+            rRDb,
+            clipped,
+            _dsp.MomentaryLufs,
+            _dsp.ShortTermLufs,
+            _dsp.IntegratedLufs,
+            _dsp.TruePeakDb,
+            _dsp.AppliedLoudnessGainDb,
+            _dsp.EffectivePreampDb,
+            specDb,
+            specHoldDb,
+            waveL,
+            waveR,
+            chipViews,
+            _warnings,
+            _lastError);
+
+        lock (_snapshotLock)
+            _snapshot = snap;
+    }
+
+    private static string FirstNonEmpty(params string[] values)
+        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+
+    private static VisualizerSnapshot CreateEmptySnapshot()
+    {
+        var spec = new float[FftAnalyzer.DisplayBins];
+        Array.Fill(spec, -90f);
+        return new VisualizerSnapshot(
+            PlaybackStatus.Stopped, null, string.Empty, string.Empty, string.Empty, 48000,
+            0, null, false, false, 0,
+            -90f, -90f, -90f, -90f, -90f, -90f, false,
+            double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, -180.0,
+            0.0, 0.0,
+            spec, (float[])spec.Clone(),
+            new float[AudioDspPipeline.WaveformLength], new float[AudioDspPipeline.WaveformLength],
+            [], [], null);
+    }
+}

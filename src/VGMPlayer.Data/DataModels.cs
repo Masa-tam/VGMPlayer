@@ -1,0 +1,200 @@
+using VGMPlayer.Core;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.Data;
+
+public sealed class AppSettings
+{
+    public string? AudioDeviceId { get; set; }
+    public uint SampleRate { get; set; } = 48000;
+    public int BufferLatencyMs { get; set; } = 100;
+    public float MasterVolume { get; set; } = 0.85f;
+    public bool LoudnessEnabled { get; set; } = true;
+    public double TargetLufs { get; set; } = -18.0;
+    public double MaxBoostDb { get; set; } = 12.0;
+    public LoopModeSetting DefaultLoopMode { get; set; } = LoopModeSetting.Auto;
+    public ulong DefaultRepeats { get; set; }
+    public double DefaultFadeSeconds { get; set; } = 3.0;
+    public VgmParseMode DefaultParseMode { get; set; } = VgmParseMode.Compat;
+    public PlaybackRepeatMode RepeatMode { get; set; } = PlaybackRepeatMode.Sequential;
+    public string Theme { get; set; } = "Dark";
+    public bool MinimizeToTrayOnClose { get; set; }
+    public string ActiveEqPresetName { get; set; } = "Flat";
+    public bool EqEnabled { get; set; }
+    public double EqPreampDb { get; set; }
+    public bool EqAutoPreamp { get; set; } = true;
+    public double[] EqBandsDb { get; set; } = new double[BiquadEq15.BandCount];
+    public BankSettings Banks { get; set; } = new();
+    public Dictionary<string, string> CoreChoices { get; set; } = new();
+
+    public EqConfiguration ToEqConfiguration() => new(
+        EqEnabled,
+        EqPreampDb,
+        EqAutoPreamp,
+        EqBandsDb.Length == BiquadEq15.BandCount ? (double[])EqBandsDb.Clone() : new double[BiquadEq15.BandCount]);
+
+    public IReadOnlyDictionary<VgmChipKey, string> ToChipKeyChoices()
+        => ParseChipKeyChoices(CoreChoices);
+
+    public static Dictionary<VgmChipKey, string> ParseChipKeyChoices(IReadOnlyDictionary<string, string>? raw)
+    {
+        var result = new Dictionary<VgmChipKey, string>();
+        if (raw is null)
+            return result;
+
+        foreach (var (key, val) in raw)
+        {
+            if (string.IsNullOrWhiteSpace(val))
+                continue;
+            var parts = key.Split(':');
+            if (parts.Length == 2 &&
+                uint.TryParse(parts[0], System.Globalization.NumberStyles.HexNumber, null, out uint chip) &&
+                uint.TryParse(parts[1], out uint inst))
+            {
+                result[new VgmChipKey(chip, inst)] = val;
+            }
+        }
+        return result;
+    }
+
+    public static string FormatChipKey(VgmChipKey key) => $"{key.Chip:X2}:{key.Instance}";
+}
+
+public sealed record TrackChipRecord(
+    uint ChipId,
+    uint Variant,
+    uint Instance,
+    ulong ClockHz,
+    ulong RequiredCaps)
+{
+    public string DisplayName => VgmChipNames.GetDisplayName(ChipId, Variant);
+}
+
+public sealed record TrackAnalysisRecord(
+    long TrackId,
+    string ConfigHash,
+    double IntegratedLufs,
+    double TruePeakDb,
+    double SamplePeakDb,
+    ulong MeasuredTicks,
+    string AnalyzedAt);
+
+public sealed class TrackOverrideRecord
+{
+    public long TrackId { get; set; }
+    public LoopModeSetting? LoopMode { get; set; }
+    public ulong? Repeats { get; set; }
+    public double? FadeSeconds { get; set; }
+    public double? TargetLufs { get; set; }
+    public VgmParseMode? ParseMode { get; set; }
+    public Dictionary<string, string>? CoreChoices { get; set; }
+    public string? OpnaRhythmPath { get; set; }
+    public bool? CheckOpnaCrc { get; set; }
+    public uint? OpnaCrc32 { get; set; }
+    public string? OpllMelodyPath { get; set; }
+    public string? OpllRhythmPath { get; set; }
+    public string? OpllBankPath { get; set; }
+    public string? Vrc7MelodyPath { get; set; }
+    public uint? MelodyMode { get; set; }
+}
+
+public sealed class TrackRecord
+{
+    public long Id { get; set; }
+    public long? PlaylistItemId { get; set; }
+    public required string Path { get; set; }
+    public long FileSize { get; set; }
+    public string MtimeUtc { get; set; } = string.Empty;
+    public uint VgmVersion { get; set; }
+    public ulong Ticks { get; set; }
+    public ulong LoopTicks { get; set; }
+    public string TitleEn { get; set; } = string.Empty;
+    public string TitleJp { get; set; } = string.Empty;
+    public string GameEn { get; set; } = string.Empty;
+    public string GameJp { get; set; } = string.Empty;
+    public string SystemEn { get; set; } = string.Empty;
+    public string SystemJp { get; set; } = string.Empty;
+    public string AuthorEn { get; set; } = string.Empty;
+    public string AuthorJp { get; set; } = string.Empty;
+    public string ReleaseDate { get; set; } = string.Empty;
+    public string Creator { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public int WarningCount { get; set; }
+    public string Status { get; set; } = "Ok";
+    public string AddedAt { get; set; } = string.Empty;
+
+    public List<TrackChipRecord> Chips { get; set; } = [];
+    public TrackAnalysisRecord? Analysis { get; set; }
+    public TrackOverrideRecord? Override { get; set; }
+
+    public bool IsMissing => !File.Exists(Path);
+    public bool HasOpna => Chips.Any(c => c.ChipId == (uint)VgmChipId.Ym2608);
+    public bool HasLoop => LoopTicks > 0;
+    public bool HasDualChip => Chips.Any(c => c.Instance >= 1);
+
+    public string DisplayTitle => FirstNonEmpty(TitleJp, TitleEn, System.IO.Path.GetFileNameWithoutExtension(Path));
+    public string DisplayGame => FirstNonEmpty(GameJp, GameEn);
+    public string DisplayAuthor => FirstNonEmpty(AuthorJp, AuthorEn);
+    public string DisplaySystem => FirstNonEmpty(SystemJp, SystemEn);
+    public string VgmVersionText => $"{(VgmVersion >> 8) & 0xFF:X}.{VgmVersion & 0xFF:X2}";
+
+    public string DurationText
+    {
+        get
+        {
+            double sec = Ticks / 44100.0;
+            var ts = TimeSpan.FromSeconds(sec);
+            string baseStr = ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"m\:ss");
+            return HasLoop ? $"{baseStr} ↻" : baseStr;
+        }
+    }
+
+    public string ChipsSummary
+    {
+        get
+        {
+            if (Chips.Count == 0)
+                return "-";
+            var grouped = Chips
+                .GroupBy(c => (c.ChipId, c.Variant))
+                .Select(g => g.Count() > 1 ? $"{VgmChipNames.GetDisplayName(g.Key.ChipId, g.Key.Variant)}×{g.Count()}" : VgmChipNames.GetDisplayName(g.Key.ChipId, g.Key.Variant));
+            return string.Join(", ", grouped);
+        }
+    }
+
+    public string LufsText => Analysis is not null && double.IsFinite(Analysis.IntegratedLufs)
+        ? $"{Analysis.IntegratedLufs:F1}"
+        : "未解析";
+
+    public string StatusBadge
+    {
+        get
+        {
+            if (IsMissing) return "欠損";
+            if (Status != "Ok") return Status;
+            if (WarningCount > 0) return $"警告({WarningCount})";
+            if (HasOpna) return "OPNA";
+            return "OK";
+        }
+    }
+
+    private static string FirstNonEmpty(params string[] values)
+        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+}
+
+public sealed record PlaylistRecord(long Id, string Name, int SortOrder, int ItemCount);
+
+public sealed record ChipFilterCondition(uint ChipId, uint Variant);
+
+public sealed class TrackSearchQuery
+{
+    public string? Text { get; set; }
+    public List<ChipFilterCondition> ChipFilters { get; set; } = [];
+    public bool MatchAllChips { get; set; } = true; // true = AND, false = OR
+    public bool DualChipOnly { get; set; }
+    public bool WarningsOnly { get; set; }
+    public bool OpnaOnly { get; set; }
+    public bool UnanalyzedOnly { get; set; }
+    public bool MissingOnly { get; set; }
+    public long? PlaylistId { get; set; }
+}

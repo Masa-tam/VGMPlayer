@@ -1,0 +1,312 @@
+using System.Security.Cryptography;
+using System.Text;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.Core;
+
+public enum LoopModeSetting
+{
+    Auto = 0,
+    Repeats = 1,
+    Unbounded = 2,
+}
+
+public enum PlaybackRepeatMode
+{
+    Sequential = 0,
+    RepeatOne = 1,
+    RepeatAll = 2,
+    Shuffle = 3,
+}
+
+public enum PlaybackStatus
+{
+    Stopped = 0,
+    Playing = 1,
+    Paused = 2,
+    Error = 3,
+}
+
+public sealed record BankSettings
+{
+    public string? OpnaRhythmPath { get; init; }
+    public bool CheckOpnaCrc { get; init; }
+    public uint OpnaCrc32 { get; init; }
+    public string? OpllMelodyPath { get; init; }
+    public string? OpllRhythmPath { get; init; }
+    public string? OpllBankPath { get; init; }
+    public string? Vrc7MelodyPath { get; init; }
+    public uint MelodyMode { get; init; } // 0 = reference CRC, 1 = custom 120-byte melody
+}
+
+public sealed record TrackPlaybackSettings
+{
+    public required string FilePath { get; init; }
+    public VgmParseMode ParseMode { get; init; } = VgmParseMode.Compat;
+    public LoopModeSetting LoopMode { get; init; } = LoopModeSetting.Auto;
+    public ulong Repeats { get; init; }
+    public double FadeSeconds { get; init; } = 3.0;
+    public uint SampleRate { get; init; } = 48000;
+    public double TargetLufs { get; init; } = -18.0;
+    public double? MeasuredLufs { get; init; }
+    public BankSettings Banks { get; init; } = new();
+    public IReadOnlyDictionary<VgmChipKey, string>? CoreChoices { get; init; }
+
+    public string ComputeAnalysisConfigHash()
+    {
+        var sb = new StringBuilder();
+        sb.Append("v1|").Append((int)ParseMode).Append('|');
+        sb.Append(Banks.OpnaRhythmPath ?? "").Append('|')
+          .Append(Banks.CheckOpnaCrc ? Banks.OpnaCrc32.ToString("X8") : "").Append('|')
+          .Append(Banks.OpllMelodyPath ?? "").Append('|')
+          .Append(Banks.OpllRhythmPath ?? "").Append('|')
+          .Append(Banks.OpllBankPath ?? "").Append('|')
+          .Append(Banks.Vrc7MelodyPath ?? "").Append('|')
+          .Append(Banks.MelodyMode).Append('|');
+        if (CoreChoices is not null)
+        {
+            foreach (var kv in CoreChoices.OrderBy(k => k.Key.Chip).ThenBy(k => k.Key.Instance))
+                sb.Append($"{kv.Key.Chip:X2}:{kv.Key.Instance}={kv.Value};");
+        }
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hash);
+    }
+}
+
+public sealed record ResolvedPlaybackPlan(
+    VgmOpenConfig OpenConfig,
+    VgmLimitsConfig LimitsConfig,
+    bool IsUnbounded,
+    ulong EffectiveRepeats,
+    double AppliedFadeSeconds,
+    double? EstimatedTotalSeconds);
+
+public static class LoopOptionsBuilder
+{
+    public static ResolvedPlaybackPlan Build(
+        VgmInfo info,
+        VgmHeaderLoopInfo headerLoop,
+        TrackPlaybackSettings settings,
+        VgmLimitsConfig baseLimits,
+        VgmOpenConfig baseOptions)
+    {
+        var limits = new VgmLimitsConfig
+        {
+            Input = baseLimits.Input,
+            Decoded = baseLimits.Decoded,
+            Gd3 = baseLimits.Gd3,
+            Banks = baseLimits.Banks,
+            Memory = baseLimits.Memory,
+            Commands = baseLimits.Commands,
+            SameTick = baseLimits.SameTick,
+            StreamWrites = baseLimits.StreamWrites,
+        };
+
+        var opts = new VgmOpenConfig
+        {
+            Rate = settings.SampleRate,
+            Quality = VgmQuality.Sinc,
+            MasterGain = 1.0,
+        };
+
+        bool hasLoop = info.LoopTicks > 0;
+        double fadeSec = double.IsFinite(settings.FadeSeconds) && settings.FadeSeconds >= 0
+            ? settings.FadeSeconds
+            : 3.0;
+
+        if (!hasLoop)
+        {
+            opts.LoopMode = VgmLoopMode.Repeat;
+            opts.Repeats = 0;
+            opts.LimitTicks = 0;
+            opts.FadeSeconds = 0;
+            return new ResolvedPlaybackPlan(opts, limits, false, 0, 0, info.Ticks / 44100.0);
+        }
+
+        if (settings.LoopMode == LoopModeSetting.Unbounded)
+        {
+            opts.LoopMode = VgmLoopMode.Unbounded;
+            opts.LimitTicks = 0;
+            opts.FadeSeconds = 0;
+            limits.StreamWrites = ulong.MaxValue;
+            return new ResolvedPlaybackPlan(opts, limits, true, 0, 0, null);
+        }
+
+        ulong repeats = settings.LoopMode == LoopModeSetting.Auto
+            ? (ulong)headerLoop.AutoRepeats
+            : settings.Repeats;
+
+        ulong fadeTicks = (ulong)Math.Ceiling(fadeSec * 44100.0);
+
+        ulong totalTicks = info.Ticks;
+        if (repeats > 0 && info.LoopTicks > 0)
+        {
+            if (repeats > (ulong.MaxValue - totalTicks) / info.LoopTicks)
+                throw new OverflowException("Calculated loop duration overflows 64-bit tick range.");
+            totalTicks += repeats * info.LoopTicks;
+        }
+        if (fadeTicks > ulong.MaxValue - totalTicks)
+            throw new OverflowException("Calculated fade duration overflows 64-bit tick range.");
+        totalTicks += fadeTicks;
+
+        // Per libvgmplay render.cpp, fade_seconds applies inside total_frames.
+        // Using UNBOUNDED + explicit limit_ticks causes libvgmplay to wrap back to loop point
+        // after `repeats` passes and fade out cleanly across the extra `fadeTicks`.
+        opts.LoopMode = VgmLoopMode.Unbounded;
+        opts.LimitTicks = totalTicks;
+        opts.FadeSeconds = fadeSec;
+
+        return new ResolvedPlaybackPlan(opts, limits, false, repeats, fadeSec, totalTicks / 44100.0);
+    }
+}
+
+public static class ExternalBankLoader
+{
+    public static void ApplyTo(VgmPlayerHandle player, VgmOpenConfig opts, BankSettings banks)
+    {
+        var chips = player.GetChips();
+        bool hasOpna = chips.Any(c => c.Key.ChipId == VgmChipId.Ym2608);
+
+        if (hasOpna && !string.IsNullOrWhiteSpace(banks.OpnaRhythmPath))
+        {
+            byte[] rom = ReadExactFile(banks.OpnaRhythmPath, 8192, "OPNA リズム ROM");
+            opts.OpnaRhythm = rom;
+            if (banks.CheckOpnaCrc)
+            {
+                opts.CheckCrc = true;
+                opts.OpnaCrc32 = banks.OpnaCrc32;
+            }
+        }
+
+        var requiredBank = player.GetRequiredBank();
+        if (requiredBank == VgmBankKind.Ym2413)
+        {
+            if (!string.IsNullOrWhiteSpace(banks.OpllBankPath))
+            {
+                opts.OpllBank = ReadExactFile(banks.OpllBankPath, 144, "YM2413 一体音色バンク");
+                opts.MelodyMode = 0;
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(banks.OpllMelodyPath))
+                {
+                    opts.OpllMelody = ReadExactFile(banks.OpllMelodyPath, 120, "YM2413 旋律音色");
+                    opts.MelodyMode = banks.MelodyMode;
+                }
+                if (!string.IsNullOrWhiteSpace(banks.OpllRhythmPath))
+                {
+                    opts.OpllRhythm = ReadExactFile(banks.OpllRhythmPath, 24, "YM2413 リズム音色");
+                }
+            }
+        }
+        else if (requiredBank == VgmBankKind.Vrc7)
+        {
+            if (!string.IsNullOrWhiteSpace(banks.Vrc7MelodyPath))
+            {
+                opts.Vrc7Melody = ReadExactFile(banks.Vrc7MelodyPath, 120, "VRC7 旋律音色");
+                opts.MelodyMode = banks.MelodyMode;
+            }
+        }
+    }
+
+    public static void ApplyCoreChoices(VgmPlayerHandle player, IReadOnlyDictionary<VgmChipKey, string>? choices)
+    {
+        if (choices is null || choices.Count == 0)
+            return;
+
+        var chips = player.GetChips();
+        foreach (var (key, coreId) in choices)
+        {
+            if (string.IsNullOrWhiteSpace(coreId))
+                continue;
+
+            bool matches = key.Instance == VgmConstants.AllInstances
+                ? chips.Any(c => c.Key.Chip == key.Chip)
+                : chips.Any(c => c.Key == key);
+            if (matches)
+                player.Choose(key, coreId, fromConfig: true);
+        }
+    }
+
+    private static byte[] ReadExactFile(string path, int expectedBytes, string label)
+    {
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"{label}ファイルが見つかりません: {path}", path);
+
+        byte[] data = File.ReadAllBytes(path);
+        if (data.Length != expectedBytes)
+            throw new InvalidDataException($"{label}のサイズが不正です（期待: {expectedBytes} バイト、実際: {data.Length} バイト）: {path}");
+
+        return data;
+    }
+
+    public static uint ComputeCrc32(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in data)
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        }
+        return ~crc;
+    }
+}
+
+public sealed record AudioDeviceInfo(string Id, string Name, bool IsDefault);
+
+public interface IAudioOutput : IDisposable
+{
+    int LatencyMs { get; }
+    void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs);
+    void Stop();
+    void Pause();
+    void Resume();
+}
+
+public sealed record ChipTrackView(
+    VgmChipKey Key,
+    string DisplayName,
+    string CoreId,
+    string CoreVersion,
+    ulong ClockHz,
+    double Gain,
+    bool Mute,
+    bool Solo,
+    float PeakLeftDb,
+    float PeakRightDb,
+    float RmsLeftDb,
+    float RmsRightDb);
+
+public sealed record VisualizerSnapshot(
+    PlaybackStatus Status,
+    string? CurrentFilePath,
+    string Title,
+    string Game,
+    string Author,
+    uint SampleRate,
+    double PositionSeconds,
+    double? TotalSeconds,
+    bool HasTotal,
+    bool Fading,
+    ulong CompletedLoops,
+    float MasterPeakLeftDb,
+    float MasterPeakRightDb,
+    float MasterPeakHoldLeftDb,
+    float MasterPeakHoldRightDb,
+    float MasterRmsLeftDb,
+    float MasterRmsRightDb,
+    bool Clipped,
+    double MomentaryLufs,
+    double ShortTermLufs,
+    double IntegratedLufs,
+    double TruePeakDb,
+    double AppliedLoudnessGainDb,
+    double EffectivePreampDb,
+    float[] SpectrumDb,
+    float[] SpectrumPeakHoldDb,
+    float[] WaveformLeft,
+    float[] WaveformRight,
+    IReadOnlyList<ChipTrackView> Chips,
+    IReadOnlyList<VgmDiagnosticInfo> Warnings,
+    string? LastErrorMessage);

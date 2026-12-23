@@ -16,4 +16,8 @@
     <Company>Masa-tam</Company>
     <Copyright>Copyright (c) 2026 Masa-tam</Copyright>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
 </Project>

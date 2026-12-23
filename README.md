@@ -25,10 +25,12 @@
 
 ```powershell
 dotnet restore VGMPlayer.sln
-dotnet build VGMPlayer.sln -c Release
-dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Release
-dotnet run --project src/VGMPlayer.App/VGMPlayer.App.csproj -c Release
+dotnet build VGMPlayer.sln -c Debug
+dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug
+dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release
 ```
+
+Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。
 
 ## 動作要件・ライセンス
 

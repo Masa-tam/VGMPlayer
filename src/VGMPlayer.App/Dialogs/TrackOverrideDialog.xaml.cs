@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using VGMPlayer.Core;
+using VGMPlayer.Data;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.App.Dialogs;
+
+public partial class TrackOverrideDialog : Window
+{
+    private readonly TrackRecord _track;
+
+    public TrackOverrideRecord? ResultOverride { get; private set; }
+    public bool ResetRequested { get; private set; }
+
+    public TrackOverrideDialog(TrackRecord track, AppSettings appSettings)
+    {
+        InitializeComponent();
+        _track = track;
+        TrackTitleText.Text = track.DisplayTitle;
+        TrackPathText.Text = track.Path;
+
+        var ov = track.Override;
+        SelectByTag(LoopModeCombo, ov?.LoopMode?.ToString() ?? string.Empty);
+        RepeatsBox.Text = ov?.Repeats?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        FadeBox.Text = ov?.FadeSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? string.Empty;
+        TargetLufsBox.Text = ov?.TargetLufs?.ToString("0.0", CultureInfo.InvariantCulture) ?? string.Empty;
+        SelectByTag(ParseModeCombo, ov?.ParseMode?.ToString() ?? string.Empty);
+
+        OpnaRhythmBox.Text = ov?.OpnaRhythmPath ?? string.Empty;
+        OpllBankBox.Text = ov?.OpllBankPath ?? string.Empty;
+        OpllMelodyBox.Text = ov?.OpllMelodyPath ?? string.Empty;
+        OpllRhythmBox.Text = ov?.OpllRhythmPath ?? string.Empty;
+        Vrc7MelodyBox.Text = ov?.Vrc7MelodyPath ?? string.Empty;
+        SelectByTag(MelodyModeCombo, ov?.MelodyMode?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+
+        LoadDiagnostics(track, appSettings);
+    }
+
+    private void LoadDiagnostics(TrackRecord track, AppSettings appSettings)
+    {
+        var meta = new StringBuilder();
+        meta.AppendLine($"VGM バージョン: {track.VgmVersionText}    長さ: {track.DurationText}");
+        meta.AppendLine($"ゲーム: {track.DisplayGame}    システム: {track.DisplaySystem}");
+        meta.AppendLine($"作曲者: {track.DisplayAuthor}    日付: {track.ReleaseDate}");
+        meta.AppendLine($"LUFS: {track.LufsText}    作成者: {track.Creator}");
+        if (!string.IsNullOrWhiteSpace(track.Notes))
+            meta.AppendLine($"注記: {track.Notes}");
+        MetaText.Text = meta.ToString().TrimEnd();
+
+        var chipsSb = new StringBuilder();
+        foreach (var c in track.Chips)
+            chipsSb.AppendLine($"• {c.DisplayName} #{c.Instance}  ({c.ClockHz:N0} Hz, ID=0x{c.ChipId:X2}, Var={c.Variant})");
+        ChipsBox.Text = chipsSb.Length > 0 ? chipsSb.ToString().TrimEnd() : "(なし)";
+
+        try
+        {
+            if (track.IsMissing)
+            {
+                WarningsBox.Text = "元ファイルが見つかりません。";
+                return;
+            }
+            var settings = VgmDatabase.ResolvePlaybackSettings(track, appSettings);
+            byte[] data = System.IO.File.ReadAllBytes(track.Path);
+            var (limits, _) = VgmPlayerHandle.GetDefaults();
+            using var player = new VgmPlayerHandle();
+            player.AddStandard();
+            player.Probe(data, settings.ParseMode, limits);
+            var warns = player.GetWarnings();
+            if (warns.Count == 0)
+            {
+                WarningsBox.Text = "警告はありません。";
+            }
+            else
+            {
+                var wb = new StringBuilder();
+                foreach (var w in warns)
+                    wb.AppendLine($"[{w.Status}] {w.Message}" + (w.HasSource ? $" (offset=0x{w.Offset:X}, tick={w.Tick})" : ""));
+                WarningsBox.Text = wb.ToString().TrimEnd();
+            }
+        }
+        catch (Exception ex)
+        {
+            WarningsBox.Text = $"検査エラー: {ex.Message}";
+        }
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        ulong? repeats = null;
+        if (!string.IsNullOrWhiteSpace(RepeatsBox.Text))
+        {
+            if (!ulong.TryParse(RepeatsBox.Text.Trim(), out ulong r))
+            {
+                MessageBox.Show(this, "追加ループ回数は 0 以上の整数で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            repeats = r;
+        }
+
+        double? fade = null;
+        if (!string.IsNullOrWhiteSpace(FadeBox.Text))
+        {
+            if (!double.TryParse(FadeBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double f) || f < 0)
+            {
+                MessageBox.Show(this, "フェード秒数は 0 以上の数値で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            fade = f;
+        }
+
+        double? targetLufs = null;
+        if (!string.IsNullOrWhiteSpace(TargetLufsBox.Text))
+        {
+            if (!double.TryParse(TargetLufsBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double l) || l < -60 || l > 0)
+            {
+                MessageBox.Show(this, "目標 LUFS は -60.0 〜 0.0 で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            targetLufs = l;
+        }
+
+        string loopTag = (LoopModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+        string parseTag = (ParseModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+        string melodyTag = (MelodyModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(OpllBankBox.Text) &&
+            (!string.IsNullOrWhiteSpace(OpllMelodyBox.Text) || !string.IsNullOrWhiteSpace(OpllRhythmBox.Text)))
+        {
+            MessageBox.Show(this, "YM2413 一体バンクと旋律/リズム個別指定は併用できません。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        ResultOverride = new TrackOverrideRecord
+        {
+            TrackId = _track.Id,
+            LoopMode = string.IsNullOrEmpty(loopTag) ? null : Enum.Parse<LoopModeSetting>(loopTag),
+            Repeats = repeats,
+            FadeSeconds = fade,
+            TargetLufs = targetLufs,
+            ParseMode = string.IsNullOrEmpty(parseTag) ? null : Enum.Parse<VgmParseMode>(parseTag),
+            OpnaRhythmPath = NullIfEmpty(OpnaRhythmBox.Text),
+            OpllBankPath = NullIfEmpty(OpllBankBox.Text),
+            OpllMelodyPath = NullIfEmpty(OpllMelodyBox.Text),
+            OpllRhythmPath = NullIfEmpty(OpllRhythmBox.Text),
+            Vrc7MelodyPath = NullIfEmpty(Vrc7MelodyBox.Text),
+            MelodyMode = string.IsNullOrEmpty(melodyTag) ? null : uint.Parse(melodyTag, CultureInfo.InvariantCulture),
+        };
+        DialogResult = true;
+    }
+
+    private void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        ResetRequested = true;
+        DialogResult = true;
+    }
+
+    private void BrowseOpna_Click(object sender, RoutedEventArgs e) => Browse(OpnaRhythmBox);
+    private void BrowseOpllBank_Click(object sender, RoutedEventArgs e) => Browse(OpllBankBox);
+    private void BrowseOpllMelody_Click(object sender, RoutedEventArgs e) => Browse(OpllMelodyBox);
+    private void BrowseOpllRhythm_Click(object sender, RoutedEventArgs e) => Browse(OpllRhythmBox);
+    private void BrowseVrc7Melody_Click(object sender, RoutedEventArgs e) => Browse(Vrc7MelodyBox);
+
+    private void Browse(TextBox box)
+    {
+        var dlg = new OpenFileDialog { Filter = "音色 / ROM (*.bin;*.rom)|*.bin;*.rom|すべて|*.*" };
+        if (dlg.ShowDialog(this) == true)
+            box.Text = dlg.FileName;
+    }
+
+    private static string? NullIfEmpty(string s)
+    {
+        string t = s.Trim();
+        return string.IsNullOrEmpty(t) ? null : t;
+    }
+
+    private static void SelectByTag(ComboBox combo, string tag)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item && string.Equals(item.Tag as string, tag, StringComparison.Ordinal))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+        combo.SelectedIndex = 0;
+    }
+}

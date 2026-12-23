@@ -1,0 +1,244 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using VGMPlayer.App.Audio;
+using VGMPlayer.Core;
+using VGMPlayer.Data;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.App.Dialogs;
+
+public partial class SettingsDialog : Window
+{
+    private readonly AppSettings _settings;
+    private readonly List<(uint ChipId, ComboBox Combo)> _coreCombos = [];
+
+    public SettingsDialog(AppSettings settings)
+    {
+        InitializeComponent();
+        _settings = settings;
+        LoadFromSettings();
+    }
+
+    private void LoadFromSettings()
+    {
+        var devices = WasapiAudioOutput.EnumerateDevices();
+        DeviceCombo.ItemsSource = devices;
+        DeviceCombo.SelectedValue = string.IsNullOrEmpty(_settings.AudioDeviceId) ? string.Empty : _settings.AudioDeviceId;
+        if (DeviceCombo.SelectedIndex < 0)
+            DeviceCombo.SelectedIndex = 0;
+
+        SelectByTag(SampleRateCombo, _settings.SampleRate.ToString(CultureInfo.InvariantCulture));
+        SelectByTag(LatencyCombo, _settings.BufferLatencyMs.ToString(CultureInfo.InvariantCulture));
+        SelectByTag(ThemeCombo, _settings.Theme);
+        MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
+
+        SelectByTag(LoopModeCombo, _settings.DefaultLoopMode.ToString());
+        RepeatsBox.Text = _settings.DefaultRepeats.ToString(CultureInfo.InvariantCulture);
+        FadeBox.Text = _settings.DefaultFadeSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+        SelectByTag(ParseModeCombo, _settings.DefaultParseMode.ToString());
+
+        LoudnessEnabledCheck.IsChecked = _settings.LoudnessEnabled;
+        TargetLufsBox.Text = _settings.TargetLufs.ToString("0.0", CultureInfo.InvariantCulture);
+        MaxBoostBox.Text = _settings.MaxBoostDb.ToString("0.0", CultureInfo.InvariantCulture);
+
+        OpnaRhythmBox.Text = _settings.Banks.OpnaRhythmPath ?? string.Empty;
+        CheckOpnaCrcCheck.IsChecked = _settings.Banks.CheckOpnaCrc;
+        OpnaCrcBox.Text = _settings.Banks.OpnaCrc32 != 0 ? _settings.Banks.OpnaCrc32.ToString("X8") : string.Empty;
+        OpllBankBox.Text = _settings.Banks.OpllBankPath ?? string.Empty;
+        OpllMelodyBox.Text = _settings.Banks.OpllMelodyPath ?? string.Empty;
+        OpllRhythmBox.Text = _settings.Banks.OpllRhythmPath ?? string.Empty;
+        Vrc7MelodyBox.Text = _settings.Banks.Vrc7MelodyPath ?? string.Empty;
+        SelectByTag(MelodyModeCombo, _settings.Banks.MelodyMode.ToString(CultureInfo.InvariantCulture));
+
+        BuildCoreChoicesUi();
+    }
+
+    private void BuildCoreChoicesUi()
+    {
+        CoreChoicesPanel.Children.Clear();
+        _coreCombos.Clear();
+
+        try
+        {
+            using var player = new VgmPlayerHandle();
+            player.AddStandard();
+            var cores = player.GetCores();
+
+            var multiChips = cores
+                .GroupBy(c => c.Chip)
+                .Select(g => (ChipId: g.Key, CoreIds: g.Select(x => x.Id).Distinct().OrderBy(x => x).ToList()))
+                .Where(x => x.CoreIds.Count > 1)
+                .OrderBy(x => x.ChipId)
+                .ToList();
+
+            foreach (var item in multiChips)
+            {
+                var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"{VgmChipNames.GetDisplayName(item.ChipId, 0)} (ID: 0x{item.ChipId:X2})",
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 0, 0, 4),
+                });
+
+                var combo = new ComboBox();
+                combo.Items.Add(new ComboBoxItem { Content = "自動 (既定)", Tag = string.Empty });
+                foreach (string id in item.CoreIds)
+                    combo.Items.Add(new ComboBoxItem { Content = id, Tag = id });
+
+                string key = AppSettings.FormatChipKey(VgmChipKey.ForAllInstances((VgmChipId)item.ChipId));
+                string selected = _settings.CoreChoices.TryGetValue(key, out string? v) ? v : string.Empty;
+                SelectByTag(combo, selected);
+
+                panel.Children.Add(combo);
+                CoreChoicesPanel.Children.Add(panel);
+                _coreCombos.Add((item.ChipId, combo));
+            }
+        }
+        catch (Exception ex)
+        {
+            CoreChoicesPanel.Children.Add(new TextBlock
+            {
+                Text = $"コア一覧の取得に失敗しました: {ex.Message}",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+    }
+
+    private void LoopModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RepeatsBox is null || FadeBox is null)
+            return;
+        string? tag = (LoopModeCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        RepeatsBox.IsEnabled = tag == "Repeats";
+        FadeBox.IsEnabled = tag != "Unbounded";
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ulong.TryParse(RepeatsBox.Text.Trim(), out ulong repeats))
+        {
+            ShowInvalid("追加ループ回数は 0 以上の整数で入力してください。");
+            return;
+        }
+        if (!double.TryParse(FadeBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double fade) || fade < 0)
+        {
+            ShowInvalid("フェード秒数は 0 以上の数値で入力してください。");
+            return;
+        }
+        if (!double.TryParse(TargetLufsBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double targetLufs) || targetLufs < -60 || targetLufs > 0)
+        {
+            ShowInvalid("目標 LUFS は -60.0 〜 0.0 の範囲で入力してください。");
+            return;
+        }
+        if (!double.TryParse(MaxBoostBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double maxBoost) || maxBoost < 0 || maxBoost > 30)
+        {
+            ShowInvalid("最大ブースト上限は 0.0 〜 30.0 dB の範囲で入力してください。");
+            return;
+        }
+
+        uint opnaCrc = 0;
+        bool checkOpnaCrc = CheckOpnaCrcCheck.IsChecked == true;
+        if (checkOpnaCrc)
+        {
+            if (!uint.TryParse(OpnaCrcBox.Text.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+                NumberStyles.HexNumber, CultureInfo.InvariantCulture, out opnaCrc))
+            {
+                ShowInvalid("OPNA リズム ROM の CRC32 は 16 進数で入力してください。");
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(OpllBankBox.Text) &&
+            (!string.IsNullOrWhiteSpace(OpllMelodyBox.Text) || !string.IsNullOrWhiteSpace(OpllRhythmBox.Text)))
+        {
+            ShowInvalid("YM2413 一体音色バンク (144B) と旋律/リズム個別指定 (120B/24B) は併用できません。");
+            return;
+        }
+
+        _settings.AudioDeviceId = string.IsNullOrEmpty(DeviceCombo.SelectedValue as string) ? null : DeviceCombo.SelectedValue as string;
+        _settings.SampleRate = uint.Parse(GetSelectedTag(SampleRateCombo, "48000"), CultureInfo.InvariantCulture);
+        _settings.BufferLatencyMs = int.Parse(GetSelectedTag(LatencyCombo, "100"), CultureInfo.InvariantCulture);
+        _settings.Theme = GetSelectedTag(ThemeCombo, "Dark");
+        _settings.MinimizeToTrayOnClose = MinimizeToTrayCheck.IsChecked == true;
+
+        _settings.DefaultLoopMode = Enum.Parse<LoopModeSetting>(GetSelectedTag(LoopModeCombo, "Auto"));
+        _settings.DefaultRepeats = repeats;
+        _settings.DefaultFadeSeconds = fade;
+        _settings.DefaultParseMode = Enum.Parse<VgmParseMode>(GetSelectedTag(ParseModeCombo, "Compat"));
+
+        _settings.LoudnessEnabled = LoudnessEnabledCheck.IsChecked == true;
+        _settings.TargetLufs = targetLufs;
+        _settings.MaxBoostDb = maxBoost;
+
+        _settings.Banks = new BankSettings
+        {
+            OpnaRhythmPath = NullIfEmpty(OpnaRhythmBox.Text),
+            CheckOpnaCrc = checkOpnaCrc,
+            OpnaCrc32 = opnaCrc,
+            OpllBankPath = NullIfEmpty(OpllBankBox.Text),
+            OpllMelodyPath = NullIfEmpty(OpllMelodyBox.Text),
+            OpllRhythmPath = NullIfEmpty(OpllRhythmBox.Text),
+            Vrc7MelodyPath = NullIfEmpty(Vrc7MelodyBox.Text),
+            MelodyMode = uint.Parse(GetSelectedTag(MelodyModeCombo, "0"), CultureInfo.InvariantCulture),
+        };
+
+        _settings.CoreChoices.Clear();
+        foreach (var (chipId, combo) in _coreCombos)
+        {
+            string val = GetSelectedTag(combo, string.Empty);
+            if (!string.IsNullOrEmpty(val))
+            {
+                string key = AppSettings.FormatChipKey(VgmChipKey.ForAllInstances((VgmChipId)chipId));
+                _settings.CoreChoices[key] = val;
+            }
+        }
+
+        DialogResult = true;
+    }
+
+    private void BrowseOpna_Click(object sender, RoutedEventArgs e) => BrowseFile(OpnaRhythmBox, "OPNA リズム ROM (*.rom;*.bin)|*.rom;*.bin|すべて|*.*");
+    private void ClearOpna_Click(object sender, RoutedEventArgs e) => OpnaRhythmBox.Text = string.Empty;
+    private void BrowseOpllBank_Click(object sender, RoutedEventArgs e) => BrowseFile(OpllBankBox, "YM2413 一体バンク (*.bin)|*.bin|すべて|*.*");
+    private void ClearOpllBank_Click(object sender, RoutedEventArgs e) => OpllBankBox.Text = string.Empty;
+    private void BrowseOpllMelody_Click(object sender, RoutedEventArgs e) => BrowseFile(OpllMelodyBox, "YM2413 旋律音色 (*.bin)|*.bin|すべて|*.*");
+    private void ClearOpllMelody_Click(object sender, RoutedEventArgs e) => OpllMelodyBox.Text = string.Empty;
+    private void BrowseOpllRhythm_Click(object sender, RoutedEventArgs e) => BrowseFile(OpllRhythmBox, "YM2413 リズム音色 (*.bin)|*.bin|すべて|*.*");
+    private void ClearOpllRhythm_Click(object sender, RoutedEventArgs e) => OpllRhythmBox.Text = string.Empty;
+    private void BrowseVrc7Melody_Click(object sender, RoutedEventArgs e) => BrowseFile(Vrc7MelodyBox, "VRC7 旋律音色 (*.bin)|*.bin|すべて|*.*");
+    private void ClearVrc7Melody_Click(object sender, RoutedEventArgs e) => Vrc7MelodyBox.Text = string.Empty;
+
+    private void BrowseFile(TextBox target, string filter)
+    {
+        var dlg = new OpenFileDialog { Filter = filter };
+        if (dlg.ShowDialog(this) == true)
+            target.Text = dlg.FileName;
+    }
+
+    private void ShowInvalid(string msg) => MessageBox.Show(this, msg, "入力エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    private static string? NullIfEmpty(string text)
+    {
+        string trimmed = text.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private static string GetSelectedTag(ComboBox combo, string fallback)
+        => (combo.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
+
+    private static void SelectByTag(ComboBox combo, string tag)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item && string.Equals(item.Tag as string, tag, StringComparison.Ordinal))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+        if (combo.Items.Count > 0)
+            combo.SelectedIndex = 0;
+    }
+}

@@ -1,0 +1,161 @@
+<Window x:Class="VGMPlayer.App.Dialogs.TrackOverrideDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="楽曲別設定 / 詳細"
+        Width="660" Height="590"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock x:Name="TrackTitleText" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="TrackPathText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <TabControl Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <TabItem Header="再生 / LUFS / ループ">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="空欄または「既定を使用」のままにするとアプリ全体設定が使われます。"
+                                   Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,12" />
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="ループモード" Margin="0,0,0,4" />
+                                <ComboBox x:Name="LoopModeCombo">
+                                    <ComboBoxItem Content="既定を使用" Tag="" />
+                                    <ComboBoxItem Content="AUTO (ヘッダー準拠)" Tag="Auto" />
+                                    <ComboBoxItem Content="回数指定" Tag="Repeats" />
+                                    <ComboBoxItem Content="無期限 (∞)" Tag="Unbounded" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="追加ループ回数" Margin="0,0,0,4" />
+                                <TextBox x:Name="RepeatsBox" Padding="6,3" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="フェード秒数" Margin="0,0,0,4" />
+                                <TextBox x:Name="FadeBox" Padding="6,3" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="目標 LUFS (個別上書き)" Margin="0,0,0,4" />
+                                <TextBox x:Name="TargetLufsBox" Padding="6,3" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="解析モード" Margin="0,0,0,4" />
+                                <ComboBox x:Name="ParseModeCombo">
+                                    <ComboBoxItem Content="既定を使用" Tag="" />
+                                    <ComboBoxItem Content="Compat（互換）" Tag="Compat" />
+                                    <ComboBoxItem Content="Strict（厳密）" Tag="Strict" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="外部音色 / OPNA リズム ROM（個別上書き）" FontWeight="SemiBold" Margin="0,6,0,6" />
+                        <TextBlock Text="OPNA リズム ROM (8,192 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OpnaRhythmBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpna_Click" />
+                        </Grid>
+
+                        <TextBlock Text="YM2413 一体バンク (144 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OpllBankBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpllBank_Click" />
+                        </Grid>
+
+                        <TextBlock Text="YM2413 旋律 (120 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OpllMelodyBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpllMelody_Click" />
+                        </Grid>
+
+                        <TextBlock Text="YM2413 リズム (24 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OpllRhythmBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpllRhythm_Click" />
+                        </Grid>
+
+                        <TextBlock Text="VRC7 旋律 (120 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="Vrc7MelodyBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseVrc7Melody_Click" />
+                        </Grid>
+
+                        <TextBlock Text="melody_mode" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <ComboBox x:Name="MelodyModeCombo">
+                            <ComboBoxItem Content="既定を使用" Tag="" />
+                            <ComboBoxItem Content="0: リファレンス CRC 検査" Tag="0" />
+                            <ComboBoxItem Content="1: 任意カスタム旋律" Tag="1" />
+                        </ComboBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="チップ / 警告 / メタ情報">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <StackPanel>
+                        <TextBlock x:Name="MetaText" TextWrapping="Wrap" Margin="0,0,0,12" />
+                        <TextBlock Text="使用チップとコア" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <TextBox x:Name="ChipsBox" IsReadOnly="True" TextWrapping="Wrap" MinHeight="80" Padding="6"
+                                 Background="{DynamicResource PanelAltBrush}" Foreground="{DynamicResource TextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}" Margin="0,0,0,12" />
+                        <TextBlock Text="解析警告 / 診断" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <TextBox x:Name="WarningsBox" IsReadOnly="True" TextWrapping="Wrap" MinHeight="120" Padding="6"
+                                 Background="{DynamicResource PanelAltBrush}" Foreground="{DynamicResource TextBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Button Content="既定値に戻す" Width="108" HorizontalAlignment="Left" Click="Reset_Click" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="保存" Width="84" IsDefault="True" Margin="0,0,8,0" Click="Save_Click" />
+                <Button Content="キャンセル" Width="88" IsCancel="True" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

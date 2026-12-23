@@ -914,18 +914,19 @@ public sealed class VgmDatabase : IDisposable
         if (tracks.Count == 0)
             return;
 
-        var map = tracks.ToDictionary(t => t.Id);
+        var map = tracks.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.ToList());
+        var uniqueIds = map.Keys.ToList();
         // Load in chunks to avoid SQLite parameter limits
         const int batchSize = 500;
-        for (int i = 0; i < tracks.Count; i += batchSize)
+        for (int i = 0; i < uniqueIds.Count; i += batchSize)
         {
-            var batch = tracks.GetRange(i, Math.Min(batchSize, tracks.Count - i));
+            var batch = uniqueIds.GetRange(i, Math.Min(batchSize, uniqueIds.Count - i));
             using var cmd = conn.CreateCommand();
             var names = new string[batch.Count];
             for (int j = 0; j < batch.Count; j++)
             {
                 names[j] = $"$id{j}";
-                cmd.Parameters.AddWithValue(names[j], batch[j].Id);
+                cmd.Parameters.AddWithValue(names[j], batch[j]);
             }
             cmd.CommandText = $"""
                 SELECT track_id, chip_id, variant, instance, clock_hz, required_caps
@@ -937,14 +938,16 @@ public sealed class VgmDatabase : IDisposable
             while (r.Read())
             {
                 long tid = r.GetInt64(0);
-                if (map.TryGetValue(tid, out var tr))
+                if (map.TryGetValue(tid, out var list))
                 {
-                    tr.Chips.Add(new TrackChipRecord(
+                    var chip = new TrackChipRecord(
                         (uint)r.GetInt64(1),
                         (uint)r.GetInt64(2),
                         (uint)r.GetInt64(3),
                         (ulong)r.GetInt64(4),
-                        (ulong)r.GetInt64(5)));
+                        (ulong)r.GetInt64(5));
+                    foreach (var tr in list)
+                        tr.Chips.Add(chip);
                 }
             }
         }

@@ -1,0 +1,361 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+using VGMPlayer.Core;
+using VGMPlayer.Data;
+using VGMPlayer.Native;
+using Xunit;
+
+namespace VGMPlayer.Tests;
+
+public sealed class VgmPlayerTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public VgmPlayerTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"vgmplayer_tests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempDir))
+                Directory.Delete(_tempDir, recursive: true);
+        }
+        catch
+        {
+            // Ignore cleanup failures
+        }
+    }
+
+    [Fact]
+    public unsafe void NativeLibrary_AbiAndStructSizes_MatchSpec()
+    {
+        var lib = VgmPlayLibrary.Load();
+        Assert.NotEqual(IntPtr.Zero, lib.Handle);
+        Assert.Equal(248, sizeof(VgmPlayerApiV1));
+        Assert.Equal(72, sizeof(VgmPlayerLimits));
+        Assert.Equal(144, sizeof(VgmPlayerOptions));
+        Assert.Equal(128, sizeof(VgmPlayerInfo));
+        Assert.Equal(32, sizeof(VgmPlayerChip));
+        Assert.Equal(56, sizeof(VgmPlayerCore));
+        Assert.Equal(128, sizeof(VgmPlayerTrack));
+        Assert.Equal(80, sizeof(VgmPlayerPosition));
+        Assert.Equal(64, sizeof(VgmPlayerDiagnostic));
+        Assert.Equal(40, sizeof(VgmPlayerVoice));
+        Assert.Equal(32, sizeof(VgmPlayerTap));
+        Assert.Equal(88, sizeof(VgmPlayerEvent));
+
+        using var player = new VgmPlayerHandle(lib);
+        player.AddStandard();
+        Assert.True(player.CoreCount() >= 50);
+    }
+
+    [Fact]
+    public void VgmHeaderReader_ReadsLoopBaseAndModifier_ForVgmAndVgz()
+    {
+        byte[] vgm = BuildTestLoopedVgm(loopBase: 0, loopModifier: 0x20); // 2 passes -> 1 repeat
+        var info = VgmHeaderReader.ReadLoopInfo(vgm);
+        Assert.Equal(0x160u, info.Version);
+        Assert.Equal(0x20, info.LoopModifier);
+        Assert.Equal(1, info.AutoRepeats);
+
+        // Compress to VGZ
+        byte[] vgz;
+        using (var ms = new MemoryStream())
+        {
+            using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+                gz.Write(vgm);
+            vgz = ms.ToArray();
+        }
+        var gzInfo = VgmHeaderReader.ReadLoopInfo(vgz);
+        Assert.Equal(1, gzInfo.AutoRepeats);
+
+        // Zero modifier -> default 1 pass -> 0 extra repeats
+        byte[] defVgm = BuildTestLoopedVgm(loopBase: 0, loopModifier: 0);
+        Assert.Equal(0, VgmHeaderReader.ReadLoopInfo(defVgm).AutoRepeats);
+    }
+
+    [Fact]
+    public void LoopOptionsBuilder_MapsWrapAroundFadeCorrectly()
+    {
+        var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+        var loopedInfo = new VgmInfo(0x160, 44100, 22050, 44100, 22050, 1, new string[11]);
+        var headerLoop = new VgmHeaderLoopInfo(0x160, 0, 0, 0);
+
+        // Repeats=0, Fade=3s -> UNBOUNDED with limit_ticks = 44100 + 3*44100
+        var plan0 = LoopOptionsBuilder.Build(
+            loopedInfo, headerLoop,
+            new TrackPlaybackSettings { FilePath = "dummy.vgm", LoopMode = LoopModeSetting.Auto, FadeSeconds = 3.0 },
+            limits, defaults);
+        Assert.False(plan0.IsUnbounded);
+        Assert.Equal(VgmLoopMode.Unbounded, plan0.OpenConfig.LoopMode);
+        Assert.Equal(44100UL + 3UL * 44100UL, plan0.OpenConfig.LimitTicks);
+        Assert.Equal(3.0, plan0.OpenConfig.FadeSeconds);
+
+        // Repeats=2, Fade=5s -> 44100 + 2*22050 + 5*44100
+        var plan2 = LoopOptionsBuilder.Build(
+            loopedInfo, headerLoop,
+            new TrackPlaybackSettings { FilePath = "dummy.vgm", LoopMode = LoopModeSetting.Repeats, Repeats = 2, FadeSeconds = 5.0 },
+            limits, defaults);
+        Assert.Equal(44100UL + 2UL * 22050UL + 5UL * 44100UL, plan2.OpenConfig.LimitTicks);
+
+        // Unbounded
+        var planInf = LoopOptionsBuilder.Build(
+            loopedInfo, headerLoop,
+            new TrackPlaybackSettings { FilePath = "dummy.vgm", LoopMode = LoopModeSetting.Unbounded, FadeSeconds = 3.0 },
+            limits, defaults);
+        Assert.True(planInf.IsUnbounded);
+        Assert.Equal(0UL, planInf.OpenConfig.LimitTicks);
+        Assert.Equal(ulong.MaxValue, planInf.LimitsConfig.StreamWrites);
+
+        // Non-looped
+        var noLoopInfo = new VgmInfo(0x150, 44100, 0, 44100, 0, 1, new string[11]);
+        var planNoLoop = LoopOptionsBuilder.Build(
+            noLoopInfo, headerLoop,
+            new TrackPlaybackSettings { FilePath = "dummy.vgm", LoopMode = LoopModeSetting.Auto, FadeSeconds = 3.0 },
+            limits, defaults);
+        Assert.Equal(VgmLoopMode.Repeat, planNoLoop.OpenConfig.LoopMode);
+        Assert.Equal(0.0, planNoLoop.OpenConfig.FadeSeconds);
+    }
+
+    [Fact]
+    public void BiquadEq15_FlatAndBoostAndAutoPreamp_WorkAsExpected()
+    {
+        var eq = new BiquadEq15(48000);
+        eq.Configure(new EqConfiguration(true, 0.0, true, new double[15]));
+        Assert.InRange(eq.EvaluateMagnitudeDb(1000.0), -0.05, 0.05);
+
+        var bands = new double[15];
+        bands[8] = 6.0; // 1 kHz
+        eq.Configure(new EqConfiguration(true, 0.0, false, bands));
+        Assert.InRange(eq.EvaluateMagnitudeDb(1000.0), 5.5, 6.5);
+
+        eq.Configure(new EqConfiguration(true, 0.0, true, bands));
+        Assert.Equal(-6.0, eq.EffectivePreampDb, precision: 3);
+        Assert.InRange(eq.EvaluateMagnitudeDb(1000.0), -0.5, 0.5);
+    }
+
+    [Fact]
+    public void TruePeakLimiter_ClampsOvershootBelowCeiling()
+    {
+        var limiter = new TruePeakLimiter(48000, -1.0);
+        double ceiling = Math.Pow(10.0, -1.0 / 20.0);
+        const int frames = 4096;
+        float[] pcm = new float[frames * 2];
+        for (int i = 0; i < frames; i++)
+        {
+            float v = 3.0f * MathF.Sin(2f * MathF.PI * 1000f * i / 48000f);
+            pcm[i * 2] = v;
+            pcm[i * 2 + 1] = -v;
+        }
+
+        limiter.ProcessInPlace(pcm, frames);
+        float maxAbs = 0f;
+        foreach (float s in pcm)
+            maxAbs = Math.Max(maxAbs, Math.Abs(s));
+
+        Assert.True(maxAbs <= ceiling + 1e-4, $"Expected <= {ceiling}, got {maxAbs}");
+    }
+
+    [Fact]
+    public void LoudnessMeter_ComputesReasonableLufsAndCapsBoost()
+    {
+        var meter = new LoudnessMeter(48000);
+        const int totalFrames = 48000;
+        float[] buf = new float[totalFrames * 2];
+        for (int i = 0; i < totalFrames; i++)
+        {
+            float s = 0.1f * MathF.Sin(2f * MathF.PI * 1000f * i / 48000f); // ~ -20 dBFS
+            buf[i * 2] = s;
+            buf[i * 2 + 1] = s;
+        }
+        meter.Process(buf, totalFrames, trackIntegrated: true);
+        double lufs = meter.FinalizeIntegrated();
+        Assert.InRange(lufs, -22.0, -18.0);
+
+        Assert.Equal(12.0, LoudnessMeter.ComputeGainDb(-40.0, -18.0, 12.0));
+        Assert.Equal(-6.0, LoudnessMeter.ComputeGainDb(-12.0, -18.0, 12.0));
+        Assert.Equal(0.0, LoudnessMeter.ComputeGainDb(double.NegativeInfinity, -18.0, 12.0));
+    }
+
+    [Fact]
+    public void FftAnalyzer_Detects1kHzPeak()
+    {
+        var fft = new FftAnalyzer();
+        float[] pcm = new float[FftAnalyzer.FftSize * 2];
+        for (int i = 0; i < FftAnalyzer.FftSize; i++)
+        {
+            float s = 0.5f * MathF.Sin(2f * MathF.PI * 1000f * i / 48000f);
+            pcm[i * 2] = s;
+            pcm[i * 2 + 1] = s;
+        }
+        fft.PushInterleaved(pcm, FftAnalyzer.FftSize);
+        float[] db = new float[FftAnalyzer.DisplayBins];
+        float[] hold = new float[FftAnalyzer.DisplayBins];
+        fft.ComputeDisplayBins(48000, db, hold);
+
+        int maxBin = 0;
+        for (int i = 1; i < db.Length; i++)
+            if (db[i] > db[maxBin]) maxBin = i;
+
+        // 1 kHz on log scale 20..20000 across 64 bins -> bin ~36
+        Assert.InRange(maxBin, 32, 40);
+        Assert.True(db[maxBin] > -12f);
+    }
+
+    [Fact]
+    public void PcmRingBuffer_HandlesWrapAndGenerationReset()
+    {
+        var ring = new PcmRingBuffer(1024);
+        int gen1 = ring.Reset(0);
+
+        float[] src = new float[600 * 2];
+        for (int i = 0; i < src.Length; i++) src[i] = 0.25f;
+        Assert.Equal(600, ring.Write(src, 600));
+
+        float[] dst = new float[600 * 2];
+        Assert.Equal(600, ring.Read(dst, 600, gen1));
+        Assert.Equal(0.25f, dst[0]);
+
+        // Wrap around
+        Assert.Equal(600, ring.Write(src, 600));
+        int gen2 = ring.Reset(100);
+        Assert.NotEqual(gen1, gen2);
+        Assert.Equal(0, ring.Read(dst, 100, gen1)); // stale generation returns silence
+        Assert.Equal(0f, dst[0]);
+    }
+
+    [Fact]
+    public void M3uPlaylistCodec_RoundTripsRelativeUtf8Paths()
+    {
+        string trackDir = Path.Combine(_tempDir, "songs");
+        Directory.CreateDirectory(trackDir);
+        string songPath = Path.Combine(trackDir, "テスト曲.vgm");
+        File.WriteAllText(songPath, "dummy");
+
+        string plPath = Path.Combine(_tempDir, "mix.m3u8");
+        M3uPlaylistCodec.Export(plPath, [new M3uEntry(songPath, 42, "テスト曲")]);
+
+        string raw = File.ReadAllText(plPath, Encoding.UTF8);
+        Assert.Contains(@"songs\テスト曲.vgm", raw);
+
+        var imported = M3uPlaylistCodec.Import(plPath);
+        Assert.Single(imported);
+        Assert.Equal(Path.GetFullPath(songPath), imported[0].FilePath);
+        Assert.Equal("テスト曲", imported[0].Title);
+        Assert.Equal(42, imported[0].DurationSeconds);
+    }
+
+    [Fact]
+    public void EndToEnd_ScanDatabaseAnalyzeExportAndPlay()
+    {
+        string vgmPath = Path.Combine(_tempDir, "tone_loop.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        string dbPath = Path.Combine(_tempDir, "lib.db");
+        using var db = new VgmDatabase(dbPath);
+        var settings = new AppSettings { DefaultLoopMode = LoopModeSetting.Auto, DefaultFadeSeconds = 0.5 };
+        db.SaveSettings(settings);
+        var loadedSettings = db.LoadSettings();
+        Assert.Equal(0.5, loadedSettings.DefaultFadeSeconds);
+
+        var scanned = LibraryScanner.ScanFile(vgmPath, VgmParseMode.Compat);
+        long trackId = db.UpsertTrack(scanned);
+        Assert.True(trackId > 0);
+
+        // Chip search AND/OR
+        var found = db.SearchTracks(new TrackSearchQuery
+        {
+            ChipFilters = [new ChipFilterCondition((uint)VgmChipId.Sn76489, 0)],
+            MatchAllChips = true,
+        });
+        Assert.Single(found);
+
+        var notFound = db.SearchTracks(new TrackSearchQuery
+        {
+            ChipFilters = [
+                new ChipFilterCondition((uint)VgmChipId.Sn76489, 0),
+                new ChipFilterCondition((uint)VgmChipId.Ym2612, 0),
+            ],
+            MatchAllChips = true,
+        });
+        Assert.Empty(notFound);
+
+        // Playlist duplicate entries & reorder
+        long plId = db.CreatePlaylist("Favorites");
+        db.AddPlaylistItems(plId, [trackId, trackId]);
+        var plTracks = db.SearchTracks(new TrackSearchQuery { PlaylistId = plId });
+        Assert.Equal(2, plTracks.Count);
+
+        // Offline loudness analysis
+        var eff = VgmDatabase.ResolvePlaybackSettings(found[0], loadedSettings);
+        var analysis = LoudnessAnalyzer.AnalyzeFile(eff);
+        Assert.True(double.IsFinite(analysis.IntegratedLufs));
+        db.SaveAnalysis(new TrackAnalysisRecord(trackId, analysis.ConfigHash, analysis.IntegratedLufs, analysis.TruePeakDb, analysis.SamplePeakDb, analysis.MeasuredTicks, DateTime.UtcNow.ToString("O")));
+
+        // WAV export with DSP OFF and DSP ON (1.0s loop + 0.5s fade = 1.5s = 72000 frames @ 48 kHz)
+        string wavRaw = Path.Combine(_tempDir, "out_raw.wav");
+        WavExporter.Export(eff, new WavExportOptions(wavRaw, VgmWavFormat.S16, 48000, false, false, true, -18.0, analysis.IntegratedLufs, 12.0, EqConfiguration.Flat, 1.0f));
+        Assert.Equal(44 + 72000 * 4, new FileInfo(wavRaw).Length);
+
+        string wavDsp = Path.Combine(_tempDir, "out_dsp.wav");
+        WavExporter.Export(eff, new WavExportOptions(wavDsp, VgmWavFormat.F32, 48000, true, true, true, -18.0, analysis.IntegratedLufs, 12.0, EqConfiguration.Flat, 1.0f));
+        Assert.Equal(44 + 72000 * 8, new FileInfo(wavDsp).Length);
+
+        // PlaybackEngine smoke test with null audio output
+        using var mockAudio = new NullAudioOutput();
+        using var engine = new PlaybackEngine(mockAudio);
+        engine.Play(eff);
+        Thread.Sleep(150);
+        var snap = engine.GetSnapshot();
+        Assert.Equal(PlaybackStatus.Playing, snap.Status);
+        Assert.Single(snap.Chips);
+        engine.SeekSeconds(0.2);
+        Thread.Sleep(100);
+        engine.SetChipMute(snap.Chips[0].Key, true);
+        Thread.Sleep(50);
+        engine.Stop();
+    }
+
+    private sealed class NullAudioOutput : IAudioOutput
+    {
+        public int LatencyMs { get; private set; } = 100;
+        public void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs) => LatencyMs = latencyMs;
+        public void Stop() { }
+        public void Pause() { }
+        public void Resume() { }
+        public void Dispose() { }
+    }
+
+    private static byte[] BuildTestLoopedVgm(byte loopBase, byte loopModifier)
+    {
+        // 0x80-byte VGM 1.60 header with loop_base (0x7E) and loop_modifier (0x7F)
+        byte[] data = [
+            0x50, 0x9F, 0x50, 0xBF, 0x50, 0xDF, 0x50, 0xFF,
+            0x50, 0x8E, 0x50, 0x0F, 0x50, 0x92, // tone 0 ~440Hz
+            0x61, 0x44, 0xAC,                   // wait 44100 samples (1.0s)
+            0x66                                // end
+        ];
+
+        byte[] vgm = new byte[0x80 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000160u); // v1.60
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x0C, 4), 3579545u);    // SN76489 clock
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);      // total samples
+        // Loop offset relative to 0x1C -> target 0x80 (start of data)
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x1C, 4), 0x80u - 0x1Cu);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x20, 4), 44100u);      // loop samples
+        BinaryPrimitives.WriteUInt16LittleEndian(vgm.AsSpan(0x28, 2), 0x0009);      // feedback
+        vgm[0x2A] = 16;                                                             // shift width
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u); // data offset = 0x80
+        vgm[0x7E] = loopBase;
+        vgm[0x7F] = loopModifier;
+        data.CopyTo(vgm, 0x80);
+        return vgm;
+    }
+}

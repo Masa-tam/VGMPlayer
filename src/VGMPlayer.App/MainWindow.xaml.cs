@@ -1,0 +1,1327 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using VGMPlayer.App.Audio;
+using VGMPlayer.App.Controls;
+using VGMPlayer.App.Dialogs;
+using VGMPlayer.App.Interop;
+using VGMPlayer.Core;
+using VGMPlayer.Data;
+using VGMPlayer.Native;
+
+namespace VGMPlayer.App;
+
+public partial class MainWindow : Window
+{
+    private readonly VgmDatabase _db;
+    private readonly AppSettings _settings;
+    private readonly PlaybackEngine _engine;
+    private readonly AnalysisWorker _analyzer;
+    private readonly DispatcherTimer _uiTimer;
+    private GlobalMediaKeys? _mediaKeys;
+    private TrayIconService? _trayIcon;
+
+    private readonly ObservableCollection<TrackRecord> _visibleTracks = [];
+    private readonly ObservableCollection<PlaylistRecord> _playlists = [];
+    private readonly List<EqPreset> _eqPresets = [];
+    private readonly Slider[] _eqSliders = new Slider[BiquadEq15.BandCount];
+    private readonly TextBlock[] _eqValueLabels = new TextBlock[BiquadEq15.BandCount];
+
+    private List<TrackRecord> _playQueue = [];
+    private int _playQueueIndex = -1;
+    private readonly Random _rng = new();
+
+    private long? _activePlaylistId;
+    private List<ChipFilterCondition> _chipFilters = [];
+    private bool _matchAllChips = true;
+    private bool _dualChipOnly;
+    private string _statusFilter = "All";
+
+    private bool _isDraggingSeek;
+    private bool _suppressEqEvents;
+    private bool _isMuted;
+    private float _preMuteVolume = 0.85f;
+    private bool _forceExit;
+    private bool _isDark = true;
+
+    private Point _dragStartPoint;
+    private TrackRecord? _draggedTrack;
+
+    // Chip mixer UI cache keyed by track keys
+    private string _chipMixerSignature = string.Empty;
+    private readonly Dictionary<VgmChipKey, (MiniLevelMeterControl Meter, Slider GainSlider, ToggleButton MuteBtn, ToggleButton SoloBtn, TextBlock GainText)> _chipRows = [];
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        string appDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "VGMPlayer");
+        _db = new VgmDatabase(Path.Combine(appDir, "vgmplayer.db"));
+        _settings = _db.LoadSettings();
+
+        _isDark = !string.Equals(_settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        App.ApplyTheme(_settings.Theme);
+
+        _engine = new PlaybackEngine(new WasapiAudioOutput());
+        _engine.TrackEnded += () => Dispatcher.BeginInvoke(OnTrackEnded);
+        _engine.ErrorOccurred += msg => Dispatcher.BeginInvoke(() =>
+        {
+            StatusMessageText.Text = $"再生エラー: {msg}";
+            MessageBox.Show(this, msg, "再生エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+        });
+
+        _analyzer = new AnalysisWorker(_db);
+        _analyzer.AnalysisCompleted += rec => Dispatcher.BeginInvoke(() => OnAnalysisCompleted(rec));
+        _analyzer.AnalysisFailed += (tid, msg) => Dispatcher.BeginInvoke(() =>
+            StatusMessageText.Text = $"LUFS 解析失敗 (ID {tid}): {msg}");
+
+        TrackGrid.ItemsSource = _visibleTracks;
+        PlaylistList.ItemsSource = _playlists;
+
+        BuildEqSliders();
+        LoadEqPresetsAndState();
+        ApplySettingsToEngineAndUi();
+
+        RefreshPlaylists();
+        RefreshTrackList();
+
+        _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+        _uiTimer.Tick += UiTimer_Tick;
+        _uiTimer.Start();
+
+        SourceInitialized += (_, _) => InitializeInteropServices();
+        Closing += MainWindow_Closing;
+        Closed += MainWindow_Closed;
+    }
+
+    private void InitializeInteropServices()
+    {
+        try
+        {
+            _mediaKeys = new GlobalMediaKeys(this);
+            _mediaKeys.PlayPausePressed += () => Dispatcher.BeginInvoke(() => _engine.TogglePause());
+            _mediaKeys.NextPressed += () => Dispatcher.BeginInvoke(PlayNext);
+            _mediaKeys.PreviousPressed += () => Dispatcher.BeginInvoke(PlayPrevious);
+            _mediaKeys.StopPressed += () => Dispatcher.BeginInvoke(() => _engine.Stop());
+        }
+        catch
+        {
+            // Ignore hotkey registration failures
+        }
+
+        try
+        {
+            _trayIcon = new TrayIconService(this, "VGMPlayer");
+            _trayIcon.ShowRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
+            _trayIcon.PlayPauseRequested += () => Dispatcher.BeginInvoke(() => _engine.TogglePause());
+            _trayIcon.NextRequested += () => Dispatcher.BeginInvoke(PlayNext);
+            _trayIcon.PreviousRequested += () => Dispatcher.BeginInvoke(PlayPrevious);
+            _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(() =>
+            {
+                _forceExit = true;
+                Close();
+            });
+        }
+        catch
+        {
+            // Ignore tray failures
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_forceExit && _settings.MinimizeToTrayOnClose && _trayIcon is not null)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        _db.SaveSettings(_settings);
+    }
+
+    private void MainWindow_Closed(object? sender, EventArgs e)
+    {
+        _uiTimer.Stop();
+        _engine.Dispose();
+        _analyzer.Dispose();
+        _mediaKeys?.Dispose();
+        _trayIcon?.Dispose();
+        _db.Dispose();
+    }
+
+    private void ApplySettingsToEngineAndUi()
+    {
+        _engine.ConfigureAudioOutput(_settings.AudioDeviceId, _settings.SampleRate, _settings.BufferLatencyMs);
+        _engine.SetLoudnessSettings(_settings.LoudnessEnabled, _settings.TargetLufs, _settings.MaxBoostDb);
+        _engine.SetMasterVolume(_settings.MasterVolume);
+        _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+
+        LoudnessToggle.IsChecked = _settings.LoudnessEnabled;
+        VolumeSlider.Value = _settings.MasterVolume;
+        VolumeText.Text = $"{Math.Round(_settings.MasterVolume * 100)}%";
+        UpdateRepeatModeButton();
+    }
+
+    private void UiTimer_Tick(object? sender, EventArgs e)
+    {
+        var snap = _engine.GetSnapshot();
+        MasterVisualizer.UpdateSnapshot(snap, _isDark);
+
+        PlayPauseBtn.Content = snap.Status == PlaybackStatus.Playing ? "⏸" : "▶";
+
+        if (snap.Status == PlaybackStatus.Stopped || string.IsNullOrEmpty(snap.CurrentFilePath))
+        {
+            NowTitleText.Text = "再生停止中";
+            NowSubText.Text = string.Empty;
+            NowGainInfoText.Text = string.Empty;
+        }
+        else
+        {
+            NowTitleText.Text = snap.Title;
+            NowSubText.Text = string.Join(" — ", new[] { snap.Game, snap.Author }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            string fadeTag = snap.Fading ? " [フェードアウト中]" : string.Empty;
+            string loopTag = snap.CompletedLoops > 0 ? $" [Loop {snap.CompletedLoops}]" : string.Empty;
+            NowGainInfoText.Text = $"LUFS補正: {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}";
+            _trayIcon?.UpdateTooltip($"VGMPlayer - {snap.Title}");
+        }
+
+        if (!_isDraggingSeek)
+        {
+            if (snap.HasTotal && snap.TotalSeconds.HasValue && snap.TotalSeconds.Value > 0)
+            {
+                SeekSlider.IsEnabled = true;
+                SeekSlider.Maximum = snap.TotalSeconds.Value;
+                SeekSlider.Value = Math.Clamp(snap.PositionSeconds, 0, snap.TotalSeconds.Value);
+                TotalTimeText.Text = FormatTime(snap.TotalSeconds.Value);
+            }
+            else if (snap.Status is PlaybackStatus.Playing or PlaybackStatus.Paused)
+            {
+                SeekSlider.IsEnabled = false;
+                TotalTimeText.Text = "∞";
+            }
+            else
+            {
+                SeekSlider.IsEnabled = false;
+                SeekSlider.Value = 0;
+                TotalTimeText.Text = "0:00";
+            }
+            PosTimeText.Text = FormatTime(snap.PositionSeconds);
+        }
+
+        UpdateChipMixer(snap);
+        EqEffectivePreampText.Text = $"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB";
+
+        int pending = _analyzer.PendingCount;
+        AnalysisStatusText.Text = pending > 0 ? $"LUFS 解析待機: {pending} 曲" : string.Empty;
+    }
+
+    private void UpdateChipMixer(VisualizerSnapshot snap)
+    {
+        string sig = string.Join("|", snap.Chips.Select(c => $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}"));
+        if (sig != _chipMixerSignature)
+        {
+            _chipMixerSignature = sig;
+            ChipMixerPanel.Children.Clear();
+            _chipRows.Clear();
+
+            if (snap.Chips.Count == 0)
+            {
+                ChipMixerPanel.Children.Add(new TextBlock
+                {
+                    Text = "再生中のチップはありません。",
+                    Margin = new Thickness(8),
+                    Foreground = (Brush)FindResource("TextMutedBrush"),
+                });
+                return;
+            }
+
+            foreach (var chip in snap.Chips)
+            {
+                var card = new Border
+                {
+                    Background = (Brush)FindResource("PanelBrush"),
+                    BorderBrush = (Brush)FindResource("BorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 0, 0, 6),
+                };
+
+                var stack = new StackPanel();
+                var header = new DockPanel();
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+                DockPanel.SetDock(buttons, Dock.Right);
+
+                var key = chip.Key;
+                var muteBtn = new ToggleButton { Content = "M", Width = 28, Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(0, 0, 4, 0), IsChecked = chip.Mute, ToolTip = "ミュート" };
+                var soloBtn = new ToggleButton { Content = "S", Width = 28, Padding = new Thickness(0, 1, 0, 1), IsChecked = chip.Solo, ToolTip = "ソロ" };
+                muteBtn.Click += (_, _) => _engine.SetChipMute(key, muteBtn.IsChecked == true);
+                soloBtn.Click += (_, _) => _engine.SetChipSolo(key, soloBtn.IsChecked == true);
+                buttons.Children.Add(muteBtn);
+                buttons.Children.Add(soloBtn);
+
+                var titleStack = new StackPanel();
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = $"{chip.DisplayName} #{chip.Key.Instance}",
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 12,
+                });
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = $"{chip.CoreId} v{chip.CoreVersion}  ({chip.ClockHz:N0} Hz)",
+                    FontSize = 10,
+                    Foreground = (Brush)FindResource("TextMutedBrush"),
+                });
+
+                header.Children.Add(buttons);
+                header.Children.Add(titleStack);
+                stack.Children.Add(header);
+
+                var meter = new MiniLevelMeterControl { Height = 12, Margin = new Thickness(0, 5, 0, 5) };
+                stack.Children.Add(meter);
+
+                var gainRow = new DockPanel();
+                var gainText = new TextBlock { Text = $"{Math.Round(chip.Gain * 100)}%", Width = 40, TextAlignment = TextAlignment.Right, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(gainText, Dock.Right);
+                var gainSlider = new Slider { Minimum = 0, Maximum = 2.0, Value = chip.Gain, VerticalAlignment = VerticalAlignment.Center };
+                gainSlider.ValueChanged += (_, args) =>
+                {
+                    gainText.Text = $"{Math.Round(args.NewValue * 100)}%";
+                    _engine.SetChipGain(key, args.NewValue);
+                };
+                gainRow.Children.Add(gainText);
+                gainRow.Children.Add(gainSlider);
+                stack.Children.Add(gainRow);
+
+                card.Child = stack;
+                ChipMixerPanel.Children.Add(card);
+                _chipRows[key] = (meter, gainSlider, muteBtn, soloBtn, gainText);
+            }
+        }
+
+        foreach (var chip in snap.Chips)
+        {
+            if (_chipRows.TryGetValue(chip.Key, out var row))
+                row.Meter.UpdateLevels(chip.PeakLeftDb, chip.PeakRightDb, _isDark);
+        }
+    }
+
+    // ---------------- Library & Playlist ----------------
+
+    private void RefreshPlaylists()
+    {
+        long? prevSelected = _activePlaylistId;
+        _playlists.Clear();
+        foreach (var p in _db.GetPlaylists())
+            _playlists.Add(p);
+
+        if (prevSelected.HasValue)
+        {
+            var match = _playlists.FirstOrDefault(p => p.Id == prevSelected.Value);
+            PlaylistList.SelectedItem = match;
+        }
+        RebuildAddToPlaylistContextMenu();
+    }
+
+    private void RebuildAddToPlaylistContextMenu()
+    {
+        AddToPlaylistMenu.Items.Clear();
+        if (_playlists.Count == 0)
+        {
+            AddToPlaylistMenu.Items.Add(new MenuItem { Header = "(プレイリストがありません)", IsEnabled = false });
+            return;
+        }
+
+        foreach (var pl in _playlists)
+        {
+            var item = new MenuItem { Header = pl.Name, Tag = pl.Id };
+            item.Click += (_, _) =>
+            {
+                var ids = GetSelectedTracks().Select(t => t.Id).ToList();
+                if (ids.Count > 0)
+                {
+                    _db.AddPlaylistItems(pl.Id, ids);
+                    RefreshPlaylists();
+                    if (_activePlaylistId == pl.Id)
+                        RefreshTrackList();
+                    StatusMessageText.Text = $"「{pl.Name}」に {ids.Count} 曲追加しました。";
+                }
+            };
+            AddToPlaylistMenu.Items.Add(item);
+        }
+    }
+
+    private void RefreshTrackList()
+    {
+        var query = new TrackSearchQuery
+        {
+            Text = SearchBox.Text,
+            ChipFilters = _chipFilters,
+            MatchAllChips = _matchAllChips,
+            DualChipOnly = _dualChipOnly,
+            WarningsOnly = _statusFilter == "Warn",
+            OpnaOnly = _statusFilter == "Opna",
+            UnanalyzedOnly = _statusFilter == "Unanalyzed",
+            MissingOnly = _statusFilter == "Missing",
+            PlaylistId = _activePlaylistId,
+        };
+
+        var rows = _db.SearchTracks(query);
+        _visibleTracks.Clear();
+        foreach (var r in rows)
+            _visibleTracks.Add(r);
+
+        TrackCountText.Text = $"{_visibleTracks.Count} 曲";
+        if (_activePlaylistId.HasValue)
+        {
+            var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
+            ViewHeaderText.Text = pl is not null ? $"プレイリスト: {pl.Name}" : "プレイリスト";
+            RemoveFromPlaylistMenu.IsEnabled = true;
+        }
+        else
+        {
+            ViewHeaderText.Text = "すべての曲";
+            RemoveFromPlaylistMenu.IsEnabled = false;
+        }
+
+        UpdateChipFilterButtonUi();
+    }
+
+    private void UpdateChipFilterButtonUi()
+    {
+        int count = _chipFilters.Count + (_dualChipOnly ? 1 : 0);
+        if (count == 0)
+        {
+            ChipFilterBtn.Content = "チップ絞り込み";
+            ClearChipFilterBtn.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            string mode = _matchAllChips ? "AND" : "OR";
+            ChipFilterBtn.Content = $"チップ ({count}, {mode})";
+            ClearChipFilterBtn.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task ImportPathsAsync(IEnumerable<string> paths, long? targetPlaylistId)
+    {
+        StatusMessageText.Text = "ファイルをスキャン中...";
+        var errors = new List<string>();
+        var progress = new Progress<(int Done, int Total, string File)>(p =>
+            StatusMessageText.Text = $"スキャン中 ({p.Done}/{p.Total}): {p.File}");
+
+        List<long> importedIds = await Task.Run(() =>
+            LibraryScanner.ImportIntoDatabase(_db, paths, _settings.DefaultParseMode, progress, errors: errors));
+
+        if (targetPlaylistId.HasValue && importedIds.Count > 0)
+            _db.AddPlaylistItems(targetPlaylistId.Value, importedIds);
+
+        RefreshPlaylists();
+        RefreshTrackList();
+
+        // Queue background loudness analysis for imported tracks
+        foreach (var id in importedIds)
+        {
+            var track = _visibleTracks.FirstOrDefault(t => t.Id == id)
+                        ?? _db.SearchTracks(new TrackSearchQuery()).FirstOrDefault(t => t.Id == id);
+            if (track is not null)
+                _analyzer.EnqueueIfNeeded(track, _settings);
+        }
+
+        StatusMessageText.Text = errors.Count == 0
+            ? $"{importedIds.Count} 曲を登録しました。"
+            : $"{importedIds.Count} 曲を登録しました（エラー {errors.Count} 件）。";
+
+        if (errors.Count > 0)
+        {
+            MessageBox.Show(this, string.Join("\n", errors.Take(15)), "一部ファイルの登録に失敗", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnAnalysisCompleted(TrackAnalysisRecord rec)
+    {
+        foreach (var tr in _visibleTracks.Where(t => t.Id == rec.TrackId))
+            tr.Analysis = rec;
+        TrackGrid.Items.Refresh();
+
+        var snap = _engine.GetSnapshot();
+        var matching = _visibleTracks.FirstOrDefault(t => t.Id == rec.TrackId);
+        if (matching is not null && !string.IsNullOrEmpty(snap.CurrentFilePath) &&
+            string.Equals(snap.CurrentFilePath, matching.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            var eff = VgmDatabase.ResolvePlaybackSettings(matching, _settings);
+            _engine.UpdateCurrentTrackLoudness(matching.Path, eff.TargetLufs, eff.MeasuredLufs);
+        }
+    }
+
+    // ---------------- Playback ----------------
+
+    private void PlayTrack(TrackRecord track, bool resetQueueFromVisible)
+    {
+        if (track.IsMissing)
+        {
+            MessageBox.Show(this, $"ファイルが見つかりません:\n{track.Path}", "再生エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (resetQueueFromVisible)
+        {
+            _playQueue = _visibleTracks.ToList();
+            _playQueueIndex = _playQueue.FindIndex(t =>
+                track.PlaylistItemId.HasValue ? t.PlaylistItemId == track.PlaylistItemId : t.Id == track.Id);
+        }
+
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
+        _engine.Play(eff);
+        _analyzer.EnqueueIfNeeded(track, _settings);
+        StatusMessageText.Text = $"再生中: {track.DisplayTitle}";
+    }
+
+    private void OnTrackEnded()
+    {
+        if (_playQueue.Count == 0)
+            return;
+
+        if (_settings.RepeatMode == PlaybackRepeatMode.RepeatOne && _playQueueIndex >= 0 && _playQueueIndex < _playQueue.Count)
+        {
+            PlayTrack(_playQueue[_playQueueIndex], resetQueueFromVisible: false);
+            return;
+        }
+
+        PlayNext(fromAutoEnd: true);
+    }
+
+    private void PlayNext(bool fromAutoEnd = false)
+    {
+        if (_playQueue.Count == 0)
+            return;
+
+        if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
+        {
+            _playQueueIndex = _rng.Next(_playQueue.Count);
+        }
+        else if (_playQueueIndex + 1 < _playQueue.Count)
+        {
+            _playQueueIndex++;
+        }
+        else if (_settings.RepeatMode == PlaybackRepeatMode.RepeatAll || !fromAutoEnd)
+        {
+            _playQueueIndex = 0;
+        }
+        else
+        {
+            StatusMessageText.Text = "再生キューが終了しました。";
+            return;
+        }
+
+        PlayTrack(_playQueue[_playQueueIndex], resetQueueFromVisible: false);
+    }
+
+    private void PlayPrevious()
+    {
+        if (_playQueue.Count == 0)
+            return;
+
+        var snap = _engine.GetSnapshot();
+        if (snap.PositionSeconds > 3.0)
+        {
+            _engine.SeekSeconds(0);
+            return;
+        }
+
+        _playQueueIndex = _playQueueIndex > 0 ? _playQueueIndex - 1 : _playQueue.Count - 1;
+        PlayTrack(_playQueue[_playQueueIndex], resetQueueFromVisible: false);
+    }
+
+    // ---------------- EQ ----------------
+
+    private void BuildEqSliders()
+    {
+        EqBandsGrid.Children.Clear();
+        for (int i = 0; i < BiquadEq15.BandCount; i++)
+        {
+            int bandIdx = i;
+            double freq = BiquadEq15.CenterFrequencies[i];
+            string freqLabel = freq >= 1000 ? $"{freq / 1000:0.#}k" : $"{freq:0}";
+
+            var col = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(1, 0, 1, 0) };
+            var valText = new TextBlock { Text = "0", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("TextMutedBrush"), Margin = new Thickness(0, 0, 0, 4) };
+            var slider = new Slider
+            {
+                Orientation = Orientation.Vertical,
+                Minimum = BiquadEq15.MinGainDb,
+                Maximum = BiquadEq15.MaxGainDb,
+                Value = 0,
+                Height = 220,
+                TickFrequency = 3,
+                TickPlacement = TickPlacement.Both,
+                IsSnapToTickEnabled = false,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            slider.ValueChanged += (_, _) =>
+            {
+                if (_suppressEqEvents)
+                    return;
+                double v = Math.Round(slider.Value, 1);
+                _eqValueLabels[bandIdx].Text = v == 0 ? "0" : $"{v:+0.#;-0.#}";
+                _settings.EqBandsDb[bandIdx] = v;
+                _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+            };
+            var freqText = new TextBlock { Text = freqLabel, FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)FindResource("TextMutedBrush"), Margin = new Thickness(0, 4, 0, 0) };
+
+            col.Children.Add(valText);
+            col.Children.Add(slider);
+            col.Children.Add(freqText);
+            EqBandsGrid.Children.Add(col);
+            _eqSliders[i] = slider;
+            _eqValueLabels[i] = valText;
+        }
+    }
+
+    private void LoadEqPresetsAndState()
+    {
+        _suppressEqEvents = true;
+        try
+        {
+            _eqPresets.Clear();
+            _eqPresets.AddRange(_db.GetEqPresets());
+            EqPresetCombo.ItemsSource = null;
+            EqPresetCombo.ItemsSource = _eqPresets;
+
+            var active = _eqPresets.FirstOrDefault(p => string.Equals(p.Name, _settings.ActiveEqPresetName, StringComparison.Ordinal))
+                         ?? _eqPresets.FirstOrDefault();
+            EqPresetCombo.SelectedItem = active;
+
+            EqEnabledToggle.IsChecked = _settings.EqEnabled;
+            EqEnabledToggle.Content = _settings.EqEnabled ? "EQ ON" : "EQ OFF";
+            EqAutoPreampCheck.IsChecked = _settings.EqAutoPreamp;
+            EqPreampSlider.Value = _settings.EqPreampDb;
+            EqPreampValueText.Text = $"{_settings.EqPreampDb:+0.0;-0.0;0.0} dB";
+
+            for (int i = 0; i < BiquadEq15.BandCount; i++)
+            {
+                double v = i < _settings.EqBandsDb.Length ? _settings.EqBandsDb[i] : 0.0;
+                _eqSliders[i].Value = v;
+                _eqValueLabels[i].Text = v == 0 ? "0" : $"{v:+0.#;-0.#}";
+            }
+        }
+        finally
+        {
+            _suppressEqEvents = false;
+        }
+    }
+
+    private void EqEnabled_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEqEvents)
+            return;
+        _settings.EqEnabled = EqEnabledToggle.IsChecked == true;
+        EqEnabledToggle.Content = _settings.EqEnabled ? "EQ ON" : "EQ OFF";
+        _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+    }
+
+    private void EqPreamp_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEqEvents || EqPreampSlider is null || EqAutoPreampCheck is null)
+            return;
+        _settings.EqAutoPreamp = EqAutoPreampCheck.IsChecked == true;
+        _settings.EqPreampDb = Math.Round(EqPreampSlider.Value, 1);
+        EqPreampValueText.Text = $"{_settings.EqPreampDb:+0.0;-0.0;0.0} dB";
+        _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+    }
+
+    private void EqPresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressEqEvents || EqPresetCombo.SelectedItem is not EqPreset preset)
+            return;
+
+        _suppressEqEvents = true;
+        try
+        {
+            _settings.ActiveEqPresetName = preset.Name;
+            _settings.EqPreampDb = preset.PreampDb;
+            _settings.EqAutoPreamp = preset.AutoPreamp;
+            Array.Copy(preset.BandsDb, _settings.EqBandsDb, BiquadEq15.BandCount);
+
+            EqPreampSlider.Value = preset.PreampDb;
+            EqAutoPreampCheck.IsChecked = preset.AutoPreamp;
+            EqPreampValueText.Text = $"{preset.PreampDb:+0.0;-0.0;0.0} dB";
+            for (int i = 0; i < BiquadEq15.BandCount; i++)
+            {
+                _eqSliders[i].Value = preset.BandsDb[i];
+                _eqValueLabels[i].Text = preset.BandsDb[i] == 0 ? "0" : $"{preset.BandsDb[i]:+0.#;-0.#}";
+            }
+        }
+        finally
+        {
+            _suppressEqEvents = false;
+        }
+        _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+    }
+
+    private void EqFlat_Click(object sender, RoutedEventArgs e)
+    {
+        _suppressEqEvents = true;
+        try
+        {
+            _settings.EqPreampDb = 0.0;
+            Array.Clear(_settings.EqBandsDb);
+            EqPreampSlider.Value = 0.0;
+            EqPreampValueText.Text = "0.0 dB";
+            for (int i = 0; i < BiquadEq15.BandCount; i++)
+            {
+                _eqSliders[i].Value = 0.0;
+                _eqValueLabels[i].Text = "0";
+            }
+        }
+        finally
+        {
+            _suppressEqEvents = false;
+        }
+        _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+    }
+
+    private void EqSaveNew_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new TextPromptDialog("EQ プリセット保存", "新しいプリセット名:", "Custom Preset") { Owner = this };
+        if (dlg.ShowDialog() != true)
+            return;
+
+        var preset = new EqPreset(dlg.Value, false, _settings.EqPreampDb, _settings.EqAutoPreamp, (double[])_settings.EqBandsDb.Clone());
+        _db.SaveEqPreset(preset);
+        _settings.ActiveEqPresetName = preset.Name;
+        LoadEqPresetsAndState();
+    }
+
+    private void EqOverwrite_Click(object sender, RoutedEventArgs e)
+    {
+        if (EqPresetCombo.SelectedItem is not EqPreset current)
+            return;
+        if (current.IsBuiltin)
+        {
+            MessageBox.Show(this, "内蔵プリセットは上書きできません。「新規保存」を使ってください。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var updated = current with
+        {
+            PreampDb = _settings.EqPreampDb,
+            AutoPreamp = _settings.EqAutoPreamp,
+            BandsDb = (double[])_settings.EqBandsDb.Clone(),
+        };
+        _db.SaveEqPreset(updated);
+        LoadEqPresetsAndState();
+    }
+
+    private void EqRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (EqPresetCombo.SelectedItem is not EqPreset current || current.IsBuiltin)
+        {
+            MessageBox.Show(this, "内蔵プリセットは名前変更できません。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new TextPromptDialog("EQ プリセット名変更", "新しい名前:", current.Name) { Owner = this };
+        if (dlg.ShowDialog() != true)
+            return;
+
+        _db.RenameEqPreset(current.Name, dlg.Value);
+        _settings.ActiveEqPresetName = dlg.Value;
+        LoadEqPresetsAndState();
+    }
+
+    private void EqDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (EqPresetCombo.SelectedItem is not EqPreset current || current.IsBuiltin)
+        {
+            MessageBox.Show(this, "内蔵プリセットは削除できません。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show(this, $"プリセット「{current.Name}」を削除しますか？", "削除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        _db.DeleteEqPreset(current.Name);
+        _settings.ActiveEqPresetName = "Flat";
+        LoadEqPresetsAndState();
+    }
+
+    // ---------------- UI Event Handlers ----------------
+
+    private async void AddFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "VGM / VGZ ファイル (*.vgm;*.vgz)|*.vgm;*.vgz|すべて|*.*",
+            Multiselect = true,
+        };
+        if (dlg.ShowDialog(this) == true)
+            await ImportPathsAsync(dlg.FileNames, _activePlaylistId);
+    }
+
+    private async void AddFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "VGM / VGZ ファイルを含むフォルダを選択" };
+        if (dlg.ShowDialog(this) == true)
+            await ImportPathsAsync([dlg.FolderName], _activePlaylistId);
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (IsLoaded)
+            RefreshTrackList();
+    }
+
+    private void ChipFilter_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new ChipFilterDialog(_chipFilters, _matchAllChips, _dualChipOnly) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            _chipFilters = dlg.SelectedFilters;
+            _matchAllChips = dlg.MatchAllChips;
+            _dualChipOnly = dlg.DualChipOnly;
+            RefreshTrackList();
+        }
+    }
+
+    private void ClearChipFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _chipFilters.Clear();
+        _dualChipOnly = false;
+        RefreshTrackList();
+    }
+
+    private void StatusFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StatusFilterCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            _statusFilter = tag;
+            if (IsLoaded)
+                RefreshTrackList();
+        }
+    }
+
+    private void AnalyzeAll_Click(object sender, RoutedEventArgs e)
+    {
+        int count = 0;
+        foreach (var tr in _visibleTracks)
+        {
+            if (!tr.IsMissing)
+            {
+                _analyzer.EnqueueIfNeeded(tr, _settings);
+                count++;
+            }
+        }
+        StatusMessageText.Text = $"{count} 曲の LUFS 解析チェックをキューに投入しました。";
+    }
+
+    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SettingsDialog(_settings) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            _isDark = !string.Equals(_settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            App.ApplyTheme(_settings.Theme);
+            _db.SaveSettings(_settings);
+            ApplySettingsToEngineAndUi();
+            _chipMixerSignature = string.Empty; // refresh theme colors
+            RefreshTrackList();
+            StatusMessageText.Text = "設定を保存しました。";
+        }
+    }
+
+    private void ToggleTheme_Click(object sender, RoutedEventArgs e)
+    {
+        _isDark = !_isDark;
+        _settings.Theme = _isDark ? "Dark" : "Light";
+        App.ApplyTheme(_settings.Theme);
+        _db.SaveSettings(_settings);
+        _chipMixerSignature = string.Empty;
+    }
+
+    private void SelectAllTracks_Click(object sender, RoutedEventArgs e)
+    {
+        PlaylistList.SelectedItem = null;
+        _activePlaylistId = null;
+        RefreshTrackList();
+    }
+
+    private void PlaylistList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _activePlaylistId = (PlaylistList.SelectedItem as PlaylistRecord)?.Id;
+        RefreshTrackList();
+    }
+
+    private void CreatePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new TextPromptDialog("新規プレイリスト", "プレイリスト名:", "新しいプレイリスト") { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            long id = _db.CreatePlaylist(dlg.Value);
+            _activePlaylistId = id;
+            RefreshPlaylists();
+            RefreshTrackList();
+        }
+    }
+
+    private void RenamePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlaylistList.SelectedItem is not PlaylistRecord pl)
+            return;
+        var dlg = new TextPromptDialog("プレイリスト名変更", "新しい名前:", pl.Name) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            _db.RenamePlaylist(pl.Id, dlg.Value);
+            RefreshPlaylists();
+            RefreshTrackList();
+        }
+    }
+
+    private void DuplicatePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlaylistList.SelectedItem is not PlaylistRecord pl)
+            return;
+        var dlg = new TextPromptDialog("プレイリスト複製", "複製先の名前:", $"{pl.Name} (コピー)") { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            long newId = _db.DuplicatePlaylist(pl.Id, dlg.Value);
+            _activePlaylistId = newId;
+            RefreshPlaylists();
+            RefreshTrackList();
+        }
+    }
+
+    private void DeletePlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlaylistList.SelectedItem is not PlaylistRecord pl)
+            return;
+        if (MessageBox.Show(this, $"プレイリスト「{pl.Name}」を削除しますか？（元ファイルやライブラリ登録は保持されます）", "削除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        _db.DeletePlaylist(pl.Id);
+        if (_activePlaylistId == pl.Id)
+            _activePlaylistId = null;
+        RefreshPlaylists();
+        RefreshTrackList();
+    }
+
+    private async void ImportM3u_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Filter = "M3U プレイリスト (*.m3u;*.m3u8)|*.m3u;*.m3u8|すべて|*.*" };
+        if (dlg.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            var entries = M3uPlaylistCodec.Import(dlg.FileName);
+            string plName = Path.GetFileNameWithoutExtension(dlg.FileName);
+            long plId = _db.CreatePlaylist(plName);
+
+            var trackIds = new List<long>();
+            foreach (var entry in entries)
+            {
+                var existing = _db.GetTrackByPath(entry.FilePath);
+                if (existing is not null)
+                {
+                    trackIds.Add(existing.Id);
+                }
+                else if (File.Exists(entry.FilePath))
+                {
+                    try
+                    {
+                        var scanned = await Task.Run(() => LibraryScanner.ScanFile(entry.FilePath, _settings.DefaultParseMode));
+                        trackIds.Add(_db.UpsertTrack(scanned));
+                    }
+                    catch
+                    {
+                        // Register missing/unreadable placeholder
+                        trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Status = "エラー" }));
+                    }
+                }
+                else
+                {
+                    trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Status = "欠損" }));
+                }
+            }
+
+            _db.AddPlaylistItems(plId, trackIds);
+            _activePlaylistId = plId;
+            RefreshPlaylists();
+            RefreshTrackList();
+            StatusMessageText.Text = $"「{plName}」に {trackIds.Count} 曲をインポートしました。";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"インポートに失敗しました:\n{ex.Message}", "M3U インポート", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void ExportM3u_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_activePlaylistId.HasValue)
+        {
+            MessageBox.Show(this, "エクスポートするプレイリストを選択してください。", "M3U エクスポート", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
+        var dlg = new SaveFileDialog
+        {
+            Filter = "M3U8 (UTF-8) (*.m3u8)|*.m3u8|M3U (UTF-8) (*.m3u)|*.m3u",
+            FileName = $"{pl?.Name ?? "playlist"}.m3u8",
+        };
+        if (dlg.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            var entries = _visibleTracks.Select(t => new M3uEntry(t.Path, (int)Math.Round(t.Ticks / 44100.0), t.DisplayTitle)).ToList();
+            M3uPlaylistCodec.Export(dlg.FileName, entries);
+            StatusMessageText.Text = $"プレイリストを出力しました: {dlg.FileName}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"エクスポートに失敗しました:\n{ex.Message}", "M3U エクスポート", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void TrackGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TrackGrid.SelectedItem is TrackRecord track)
+            PlayTrack(track, resetQueueFromVisible: true);
+    }
+
+    private void PlaySelectedTrack_Click(object sender, RoutedEventArgs e)
+    {
+        if (TrackGrid.SelectedItem is TrackRecord track)
+            PlayTrack(track, resetQueueFromVisible: true);
+    }
+
+    private void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_activePlaylistId.HasValue)
+            return;
+        var selected = GetSelectedTracks().Where(t => t.PlaylistItemId.HasValue).ToList();
+        foreach (var tr in selected)
+            _db.RemovePlaylistItem(tr.PlaylistItemId!.Value);
+
+        RefreshPlaylists();
+        RefreshTrackList();
+    }
+
+    private void DeleteFromLibrary_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedTracks();
+        if (selected.Count == 0)
+            return;
+        if (MessageBox.Show(this, $"{selected.Count} 曲をライブラリから登録解除しますか？（元ファイルは削除されません）", "登録解除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        foreach (var tr in selected.DistinctBy(t => t.Id))
+            _db.RemoveTrack(tr.Id);
+
+        RefreshPlaylists();
+        RefreshTrackList();
+    }
+
+    private void OpenTrackOverride_Click(object sender, RoutedEventArgs e)
+    {
+        if (TrackGrid.SelectedItem is not TrackRecord track)
+            return;
+
+        var dlg = new TrackOverrideDialog(track, _settings) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            if (dlg.ResetRequested)
+            {
+                _db.DeleteOverride(track.Id);
+                track.Override = null;
+            }
+            else if (dlg.ResultOverride is not null)
+            {
+                _db.SaveOverride(dlg.ResultOverride);
+                track.Override = dlg.ResultOverride;
+            }
+
+            RefreshTrackList();
+            _analyzer.EnqueueIfNeeded(track, _settings);
+            StatusMessageText.Text = $"「{track.DisplayTitle}」の個別設定を更新しました。";
+        }
+    }
+
+    private void ReanalyzeSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedTracks();
+        foreach (var tr in selected)
+        {
+            if (!tr.IsMissing)
+                _analyzer.Enqueue(tr.Id, VgmDatabase.ResolvePlaybackSettings(tr, _settings));
+        }
+        StatusMessageText.Text = $"{selected.Count} 曲を再解析キューへ追加しました。";
+    }
+
+    private void ExportWav_Click(object sender, RoutedEventArgs e)
+    {
+        TrackRecord? track = TrackGrid.SelectedItem as TrackRecord;
+        if (track is null)
+        {
+            var snap = _engine.GetSnapshot();
+            if (!string.IsNullOrEmpty(snap.CurrentFilePath))
+                track = _db.GetTrackByPath(snap.CurrentFilePath);
+        }
+
+        if (track is null)
+        {
+            MessageBox.Show(this, "WAV 出力する曲を選択してください。", "WAV 出力", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
+        var chipCtrls = _engine.GetCurrentChipControls();
+        var dlg = new WavExportDialog(
+            track.DisplayTitle,
+            eff,
+            _settings.LoudnessEnabled,
+            _settings.MaxBoostDb,
+            _settings.ToEqConfiguration(),
+            _isMuted ? 0f : _settings.MasterVolume,
+            chipCtrls)
+        {
+            Owner = this
+        };
+        dlg.ShowDialog();
+    }
+
+    // ---------------- Drag & Drop ----------------
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            e.Effects = DragDropEffects.Copy;
+        else
+            e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            await ImportPathsAsync(files, null);
+            e.Handled = true;
+        }
+    }
+
+    private void PlaylistList_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void PlaylistList_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] files)
+            return;
+
+        long? targetPlId = _activePlaylistId;
+        if (FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext is PlaylistRecord hoveredPl)
+            targetPlId = hoveredPl.Id;
+
+        await ImportPathsAsync(files, targetPlId);
+        e.Handled = true;
+    }
+
+    private void TrackGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStartPoint = e.GetPosition(null);
+        _draggedTrack = FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext as TrackRecord;
+    }
+
+    private void TrackGrid_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_activePlaylistId.HasValue || e.LeftButton != MouseButtonState.Pressed || _draggedTrack is null)
+            return;
+
+        Point pos = e.GetPosition(null);
+        Vector diff = _dragStartPoint - pos;
+        if (Math.Abs(diff.X) > SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(diff.Y) > SystemParameters.MinimumVerticalDragDistance)
+        {
+            DragDrop.DoDragDrop(TrackGrid, new DataObject("VgmPlaylistTrack", _draggedTrack), DragDropEffects.Move);
+            _draggedTrack = null;
+        }
+    }
+
+    private void TrackGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            e.Effects = DragDropEffects.Copy;
+        else if (_activePlaylistId.HasValue && e.Data.GetDataPresent("VgmPlaylistTrack"))
+            e.Effects = DragDropEffects.Move;
+        else
+            e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void TrackGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            await ImportPathsAsync(files, _activePlaylistId);
+            e.Handled = true;
+            return;
+        }
+
+        if (_activePlaylistId.HasValue && e.Data.GetDataPresent("VgmPlaylistTrack") &&
+            e.Data.GetData("VgmPlaylistTrack") is TrackRecord source &&
+            FindAncestor<DataGridRow>(e.OriginalSource as DependencyObject)?.DataContext is TrackRecord target &&
+            !ReferenceEquals(source, target))
+        {
+            int oldIdx = _visibleTracks.IndexOf(source);
+            int newIdx = _visibleTracks.IndexOf(target);
+            if (oldIdx >= 0 && newIdx >= 0)
+            {
+                _visibleTracks.Move(oldIdx, newIdx);
+                var orderedIds = _visibleTracks.Where(t => t.PlaylistItemId.HasValue).Select(t => t.PlaylistItemId!.Value).ToList();
+                _db.ReorderPlaylistItems(_activePlaylistId.Value, orderedIds);
+            }
+            e.Handled = true;
+        }
+    }
+
+    // ---------------- Transport ----------------
+
+    private void PlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        var snap = _engine.GetSnapshot();
+        if (snap.Status == PlaybackStatus.Stopped)
+        {
+            if (TrackGrid.SelectedItem is TrackRecord sel)
+                PlayTrack(sel, resetQueueFromVisible: true);
+            else if (_visibleTracks.Count > 0)
+                PlayTrack(_visibleTracks[0], resetQueueFromVisible: true);
+        }
+        else
+        {
+            _engine.TogglePause();
+        }
+    }
+
+    private void Stop_Click(object sender, RoutedEventArgs e) => _engine.Stop();
+    private void PrevTrack_Click(object sender, RoutedEventArgs e) => PlayPrevious();
+    private void NextTrack_Click(object sender, RoutedEventArgs e) => PlayNext();
+
+    private void CycleRepeatMode_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.RepeatMode = _settings.RepeatMode switch
+        {
+            PlaybackRepeatMode.Sequential => PlaybackRepeatMode.RepeatAll,
+            PlaybackRepeatMode.RepeatAll => PlaybackRepeatMode.RepeatOne,
+            PlaybackRepeatMode.RepeatOne => PlaybackRepeatMode.Shuffle,
+            _ => PlaybackRepeatMode.Sequential,
+        };
+        UpdateRepeatModeButton();
+    }
+
+    private void UpdateRepeatModeButton()
+    {
+        RepeatModeBtn.Content = _settings.RepeatMode switch
+        {
+            PlaybackRepeatMode.RepeatAll => "全リピート",
+            PlaybackRepeatMode.RepeatOne => "1曲リピ",
+            PlaybackRepeatMode.Shuffle => "シャッフル",
+            _ => "順次",
+        };
+    }
+
+    private void SeekSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _isDraggingSeek = true;
+    }
+
+    private void SeekSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isDraggingSeek)
+        {
+            _isDraggingSeek = false;
+            _engine.SeekSeconds(SeekSlider.Value);
+        }
+    }
+
+    private void SeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isDraggingSeek)
+            PosTimeText.Text = FormatTime(e.NewValue);
+    }
+
+    private void LoudnessToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        _settings.LoudnessEnabled = LoudnessToggle.IsChecked == true;
+        _engine.SetLoudnessSettings(_settings.LoudnessEnabled, _settings.TargetLufs, _settings.MaxBoostDb);
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (VolumeText is null)
+            return;
+        float v = (float)e.NewValue;
+        _settings.MasterVolume = v;
+        VolumeText.Text = $"{Math.Round(v * 100)}%";
+        if (!_isMuted)
+            _engine.SetMasterVolume(v);
+    }
+
+    private void MuteBtn_Changed(object sender, RoutedEventArgs e)
+    {
+        _isMuted = MuteBtn.IsChecked == true;
+        if (_isMuted)
+        {
+            _preMuteVolume = _settings.MasterVolume;
+            MuteBtn.Content = "🔇";
+            _engine.SetMasterVolume(0f);
+        }
+        else
+        {
+            MuteBtn.Content = "🔊";
+            _engine.SetMasterVolume(_preMuteVolume);
+        }
+    }
+
+    private List<TrackRecord> GetSelectedTracks()
+        => TrackGrid.SelectedItems.OfType<TrackRecord>().ToList();
+
+    private static string FormatTime(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0)
+            seconds = 0;
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"m\:ss");
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+}

@@ -203,7 +203,9 @@ public partial class MainWindow : Window
         var snap = _engine.GetSnapshot();
         MasterVisualizer.UpdateSnapshot(snap, _isDark);
 
-        PlayPauseBtn.Content = snap.Status == PlaybackStatus.Playing ? "⏸" : "▶";
+        bool isPlaying = snap.Status == PlaybackStatus.Playing;
+        PlayIcon.Visibility = isPlaying ? Visibility.Collapsed : Visibility.Visible;
+        PauseIcon.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
 
         if (snap.Status == PlaybackStatus.Stopped || string.IsNullOrEmpty(snap.CurrentFilePath))
         {

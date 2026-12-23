@@ -254,11 +254,27 @@
 
                 <!-- Transport buttons -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
-                    <Button Content="⏮" Width="34" Margin="0,0,4,0" Click="PrevTrack_Click" ToolTip="前の曲" />
-                    <Button x:Name="PlayPauseBtn" Content="▶" Width="42" FontWeight="Bold" Margin="0,0,4,0" Click="PlayPause_Click" ToolTip="再生 / 一時停止" />
-                    <Button Content="■" Width="34" Margin="0,0,4,0" Click="Stop_Click" ToolTip="停止" />
-                    <Button Content="⏭" Width="34" Margin="0,0,8,0" Click="NextTrack_Click" ToolTip="次の曲" />
-                    <Button x:Name="RepeatModeBtn" Content="順次" Width="62" FontSize="11.5" Click="CycleRepeatMode_Click" ToolTip="再生モード切替" />
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="PrevTrack_Click" ToolTip="前の曲">
+                        <Path Data="M 0,1 L 2,1 L 2,11 L 0,11 Z M 11,1 L 3,6 L 11,11 Z"
+                              Fill="{DynamicResource TextBrush}" Width="12" Height="12" Stretch="Uniform" />
+                    </Button>
+                    <Button x:Name="PlayPauseBtn" Width="42" Height="28" Padding="0" Margin="0,0,4,0" Click="PlayPause_Click" ToolTip="再生 / 一時停止">
+                        <Grid Width="12" Height="12">
+                            <Path x:Name="PlayIcon" Data="M 2,1 L 11,6 L 2,11 Z"
+                                  Fill="{DynamicResource TextBrush}" Stretch="Uniform" />
+                            <Path x:Name="PauseIcon" Data="M 1.5,1 L 4.5,1 L 4.5,11 L 1.5,11 Z M 7.5,1 L 10.5,1 L 10.5,11 L 7.5,11 Z"
+                                  Fill="{DynamicResource TextBrush}" Stretch="Uniform" Visibility="Collapsed" />
+                        </Grid>
+                    </Button>
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="Stop_Click" ToolTip="停止">
+                        <Path Data="M 1.5,1.5 L 10.5,1.5 L 10.5,10.5 L 1.5,10.5 Z"
+                              Fill="{DynamicResource TextBrush}" Width="11" Height="11" Stretch="Uniform" />
+                    </Button>
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,8,0" Click="NextTrack_Click" ToolTip="次の曲">
+                        <Path Data="M 1,1 L 9,6 L 1,11 Z M 10,1 L 12,1 L 12,11 L 10,11 Z"
+                              Fill="{DynamicResource TextBrush}" Width="12" Height="12" Stretch="Uniform" />
+                    </Button>
+                    <Button x:Name="RepeatModeBtn" Content="順次" MinWidth="66" Height="28" Padding="8,2" FontSize="11.5" Click="CycleRepeatMode_Click" ToolTip="再生モード切替" />
                 </StackPanel>
 
                 <!-- Seek bar -->

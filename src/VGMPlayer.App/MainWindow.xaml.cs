@@ -1255,9 +1255,26 @@ public partial class MainWindow : Window
         if (snap.Status == PlaybackStatus.Stopped)
         {
             if (TrackGrid.SelectedItem is TrackRecord sel)
+            {
                 PlayTrack(sel, resetQueueFromVisible: true);
+            }
             else if (_visibleTracks.Count > 0)
-                PlayTrack(_visibleTracks[0], resetQueueFromVisible: true);
+            {
+                if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
+                {
+                    _playQueue = _visibleTracks.ToList();
+                    _shuffleQueue.Reset(_playQueue.Count, currentIndex: -1, _rng);
+                    _playQueueIndex = _shuffleQueue.Order[0];
+                    var first = _playQueue[_playQueueIndex];
+                    TrackGrid.SelectedItem = first;
+                    TrackGrid.ScrollIntoView(first);
+                    PlayTrack(first, resetQueueFromVisible: false);
+                }
+                else
+                {
+                    PlayTrack(_visibleTracks[0], resetQueueFromVisible: true);
+                }
+            }
         }
         else
         {

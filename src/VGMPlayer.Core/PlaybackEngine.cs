@@ -301,16 +301,22 @@ public sealed class PlaybackEngine : IDisposable
         });
     }
 
-    public void Dispose()
+    public bool Shutdown(TimeSpan timeout)
     {
         if (_disposed)
-            return;
+            return true;
         _disposed = true;
         _stopRequested = true;
         _signal.Set();
-        _renderThread.Join(TimeSpan.FromSeconds(5));
-        _signal.Dispose();
-        _audioOutput.Dispose();
+        bool exited = _renderThread.Join(timeout);
+        if (exited)
+            _signal.Dispose();
+        return exited;
+    }
+
+    public void Dispose()
+    {
+        Shutdown(TimeSpan.FromSeconds(3));
     }
 
     private void Enqueue(Action action)
@@ -329,7 +335,7 @@ public sealed class PlaybackEngine : IDisposable
         {
             while (!_stopRequested)
             {
-                while (_commands.TryDequeue(out var cmd))
+                while (!_stopRequested && _commands.TryDequeue(out var cmd))
                 {
                     try
                     {
@@ -381,7 +387,8 @@ public sealed class PlaybackEngine : IDisposable
                         _audioActive = false;
                         _status = PlaybackStatus.Stopped;
                         PublishSnapshot(force: true);
-                        Task.Run(() => TrackEnded?.Invoke());
+                        if (!_disposed && !_stopRequested)
+                            Task.Run(() => TrackEnded?.Invoke());
                     }
                 }
 
@@ -402,7 +409,9 @@ public sealed class PlaybackEngine : IDisposable
         }
         finally
         {
-            StopInternal();
+            // Dispose audio output on the same MTA render thread that created it (avoids STA/MTA COM deadlocks).
+            try { StopInternal(); } catch { }
+            try { _audioOutput.Dispose(); } catch { }
         }
     }
 

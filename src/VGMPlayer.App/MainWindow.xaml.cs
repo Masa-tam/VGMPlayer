@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private bool _isMuted;
     private float _preMuteVolume = 0.85f;
     private bool _forceExit;
+    private bool _isClosing;
     private bool _isDark = true;
 
     private Point _dragStartPoint;
@@ -153,17 +154,33 @@ public partial class MainWindow : Window
             Hide();
             return;
         }
-        _db.SaveSettings(_settings);
+
+        _isClosing = true;
+        _uiTimer.Stop();
+        try { _db.SaveSettings(_settings); } catch { }
+        try { _mediaKeys?.Dispose(); } catch { }
+        try { _trayIcon?.Dispose(); } catch { }
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
-        _uiTimer.Stop();
-        _engine.Dispose();
-        _analyzer.Dispose();
-        _mediaKeys?.Dispose();
-        _trayIcon?.Dispose();
-        _db.Dispose();
+        _isClosing = true;
+        bool cleanExit = true;
+        try
+        {
+            _uiTimer.Stop();
+            try { _mediaKeys?.Dispose(); } catch { }
+            try { _trayIcon?.Dispose(); } catch { }
+            try { cleanExit &= _engine.Shutdown(TimeSpan.FromSeconds(2)); } catch { cleanExit = false; }
+            try { cleanExit &= _analyzer.Shutdown(TimeSpan.FromSeconds(1.5)); } catch { cleanExit = false; }
+            try { _db.Dispose(); } catch { }
+        }
+        finally
+        {
+            Application.Current?.Shutdown();
+            if (!cleanExit)
+                Environment.Exit(0);
+        }
     }
 
     private void ApplySettingsToEngineAndUi()
@@ -483,6 +500,8 @@ public partial class MainWindow : Window
 
     private void OnAnalysisCompleted(TrackAnalysisRecord rec)
     {
+        if (_isClosing)
+            return;
         TrackRecord? matching = null;
         foreach (var tr in _visibleTracks.Where(t => t.Id == rec.TrackId))
         {
@@ -534,7 +553,7 @@ public partial class MainWindow : Window
 
     private void OnTrackEnded()
     {
-        if (_playQueue.Count == 0)
+        if (_isClosing || _playQueue.Count == 0)
             return;
 
         if (_settings.RepeatMode == PlaybackRepeatMode.RepeatOne && _playQueueIndex >= 0 && _playQueueIndex < _playQueue.Count)

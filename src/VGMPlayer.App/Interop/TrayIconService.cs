@@ -267,6 +267,8 @@ public sealed class TrayIconService : IDisposable
             return;
         _disposed = true;
 
+        try { _menu.IsOpen = false; } catch { }
+
         if (_added)
         {
             var data = new NotifyIconData

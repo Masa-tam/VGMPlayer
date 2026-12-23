@@ -112,15 +112,24 @@ public sealed class AnalysisWorker : IDisposable
         }
     }
 
-    public void Dispose()
+    public bool Shutdown(TimeSpan timeout)
     {
         if (_disposed)
-            return;
+            return true;
         _disposed = true;
         _cts.Cancel();
         _signal.Set();
-        _workerThread.Join(TimeSpan.FromSeconds(3));
-        _signal.Dispose();
-        _cts.Dispose();
+        bool exited = _workerThread.Join(timeout);
+        if (exited)
+        {
+            _signal.Dispose();
+            _cts.Dispose();
+        }
+        return exited;
+    }
+
+    public void Dispose()
+    {
+        Shutdown(TimeSpan.FromSeconds(1.5));
     }
 }

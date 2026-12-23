@@ -8,6 +8,7 @@ namespace VGMPlayer.App.Audio;
 
 public sealed class WasapiAudioOutput : IAudioOutput
 {
+    private readonly object _sync = new();
     private WasapiOut? _wasapiOut;
     private MMDevice? _device;
     private int _latencyMs = 100;
@@ -54,63 +55,78 @@ public sealed class WasapiAudioOutput : IAudioOutput
 
     public void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs)
     {
-        Stop();
-        _latencyMs = Math.Clamp(latencyMs, 20, 500);
-
-        using var enumerator = new MMDeviceEnumerator();
-        _device = !string.IsNullOrWhiteSpace(deviceId)
-            ? TryGetDevice(enumerator, deviceId) ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)
-            : enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-
-        int generation = buffer.Generation;
-        var provider = new RingBufferWaveProvider(buffer, (int)sampleRate, generation);
-        int mixRate = _device.AudioClient.MixFormat.SampleRate;
-
-        IWaveProvider outputProvider = provider;
-        if (mixRate != (int)sampleRate)
+        lock (_sync)
         {
-            var resampled = new WdlResamplingSampleProvider(provider.ToSampleProvider(), mixRate);
-            outputProvider = resampled.ToWaveProvider();
-        }
+            StopInternal();
+            _latencyMs = Math.Clamp(latencyMs, 20, 500);
 
-        _wasapiOut = new WasapiOut(_device, AudioClientShareMode.Shared, useEventSync: true, latency: _latencyMs);
-        _wasapiOut.Init(outputProvider);
-        _wasapiOut.Play();
+            using var enumerator = new MMDeviceEnumerator();
+            _device = !string.IsNullOrWhiteSpace(deviceId)
+                ? TryGetDevice(enumerator, deviceId) ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)
+                : enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+
+            int generation = buffer.Generation;
+            var provider = new RingBufferWaveProvider(buffer, (int)sampleRate, generation);
+            int mixRate = _device.AudioClient.MixFormat.SampleRate;
+
+            IWaveProvider outputProvider = provider;
+            if (mixRate != (int)sampleRate)
+            {
+                var resampled = new WdlResamplingSampleProvider(provider.ToSampleProvider(), mixRate);
+                outputProvider = resampled.ToWaveProvider();
+            }
+
+            _wasapiOut = new WasapiOut(_device, AudioClientShareMode.Shared, useEventSync: true, latency: _latencyMs);
+            _wasapiOut.Init(outputProvider);
+            _wasapiOut.Play();
+        }
     }
 
     public void Pause()
     {
-        _wasapiOut?.Pause();
+        lock (_sync)
+        {
+            _wasapiOut?.Pause();
+        }
     }
 
     public void Resume()
     {
-        _wasapiOut?.Play();
+        lock (_sync)
+        {
+            _wasapiOut?.Play();
+        }
     }
 
     public void Stop()
     {
-        if (_wasapiOut is not null)
+        lock (_sync)
         {
-            try
-            {
-                _wasapiOut.Stop();
-            }
-            catch
-            {
-                // Ignore disconnect errors during stop
-            }
-            _wasapiOut.Dispose();
-            _wasapiOut = null;
+            StopInternal();
         }
-
-        _device?.Dispose();
-        _device = null;
     }
 
     public void Dispose()
     {
         Stop();
+    }
+
+    private void StopInternal()
+    {
+        var wasapi = _wasapiOut;
+        _wasapiOut = null;
+        if (wasapi is not null)
+        {
+            try { wasapi.Stop(); } catch { }
+            try { wasapi.Dispose(); } catch { }
+        }
+
+        var dev = _device;
+        _device = null;
+        if (dev is not null)
+        {
+            try { dev.Dispose(); } catch { }
+        }
     }
 
     private static MMDevice? TryGetDevice(MMDeviceEnumerator enumerator, string id)

@@ -282,6 +282,45 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void ShuffleQueue_PlaysAllTracksOncePerCycle_AndAvoidsBoundaryRepeat()
+    {
+        var rng = new Random(12345);
+        var q = new ShuffleQueue();
+        const int count = 10;
+
+        q.Reset(count, currentIndex: 3, rng);
+        var firstCycle = new List<int> { 3 };
+        for (int i = 0; i < count - 1; i++)
+        {
+            int? next = q.Next(count, firstCycle[^1], allowWrap: false, rng);
+            Assert.NotNull(next);
+            firstCycle.Add(next.Value);
+        }
+
+        // Exact permutation with no duplicates
+        Assert.Equal(count, firstCycle.Distinct().Count());
+        // No more items in cycle when wrap is disallowed
+        Assert.Null(q.Next(count, firstCycle[^1], allowWrap: false, rng));
+
+        // Previous walks back in exact reverse order
+        int prev = q.Previous(count, firstCycle[^1], rng);
+        Assert.Equal(firstCycle[^2], prev);
+
+        // Advance back to end and verify wrapped cycle avoids immediate repeat
+        q.Next(count, prev, allowWrap: false, rng);
+        int lastOfFirst = firstCycle[^1];
+        int? firstOfSecond = q.Next(count, lastOfFirst, allowWrap: true, rng);
+        Assert.NotNull(firstOfSecond);
+        Assert.NotEqual(lastOfFirst, firstOfSecond.Value);
+
+        // Single-track queue stays safe
+        var q1 = new ShuffleQueue();
+        q1.Reset(1, 0, rng);
+        Assert.Equal(0, q1.Next(1, 0, allowWrap: true, rng));
+        Assert.Equal(0, q1.Previous(1, 0, rng));
+    }
+
+    [Fact]
     public void EndToEnd_ScanDatabaseAnalyzeExportAndPlay()
     {
         string vgmPath = Path.Combine(_tempDir, "tone_loop.vgm");

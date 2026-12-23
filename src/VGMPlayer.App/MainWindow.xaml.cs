@@ -35,6 +35,7 @@ public partial class MainWindow : Window
 
     private List<TrackRecord> _playQueue = [];
     private int _playQueueIndex = -1;
+    private readonly ShuffleQueue _shuffleQueue = new();
     private readonly Random _rng = new();
 
     private long? _activePlaylistId;
@@ -519,6 +520,8 @@ public partial class MainWindow : Window
             _playQueue = _visibleTracks.ToList();
             _playQueueIndex = _playQueue.FindIndex(t =>
                 track.PlaylistItemId.HasValue ? t.PlaylistItemId == track.PlaylistItemId : t.Id == track.Id);
+            if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
+                _shuffleQueue.Reset(_playQueue.Count, _playQueueIndex, _rng);
         }
 
         var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
@@ -548,7 +551,10 @@ public partial class MainWindow : Window
 
         if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
         {
-            _playQueueIndex = _rng.Next(_playQueue.Count);
+            int? nextIdx = _shuffleQueue.Next(_playQueue.Count, _playQueueIndex, allowWrap: true, _rng);
+            if (!nextIdx.HasValue)
+                return;
+            _playQueueIndex = nextIdx.Value;
         }
         else if (_playQueueIndex + 1 < _playQueue.Count)
         {
@@ -579,7 +585,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        _playQueueIndex = _playQueueIndex > 0 ? _playQueueIndex - 1 : _playQueue.Count - 1;
+        if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
+            _playQueueIndex = _shuffleQueue.Previous(_playQueue.Count, _playQueueIndex, _rng);
+        else
+            _playQueueIndex = _playQueueIndex > 0 ? _playQueueIndex - 1 : _playQueue.Count - 1;
         PlayTrack(_playQueue[_playQueueIndex], resetQueueFromVisible: false);
     }
 
@@ -1269,6 +1278,8 @@ public partial class MainWindow : Window
             PlaybackRepeatMode.RepeatOne => PlaybackRepeatMode.Shuffle,
             _ => PlaybackRepeatMode.Sequential,
         };
+        if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle && _playQueue.Count > 0)
+            _shuffleQueue.Reset(_playQueue.Count, _playQueueIndex, _rng);
         UpdateRepeatModeButton();
     }
 

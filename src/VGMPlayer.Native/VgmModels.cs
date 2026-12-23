@@ -1,0 +1,145 @@
+namespace VGMPlayer.Native;
+
+public sealed record VgmInfo(
+    uint Version,
+    uint DeclaredTicks,
+    uint DeclaredLoop,
+    ulong Ticks,
+    ulong LoopTicks,
+    ulong ChipCount,
+    string[] Gd3)
+{
+    public string TitleEn => Gd3.Length > 0 ? Gd3[0] : string.Empty;
+    public string TitleJp => Gd3.Length > 1 ? Gd3[1] : string.Empty;
+    public string GameEn => Gd3.Length > 2 ? Gd3[2] : string.Empty;
+    public string GameJp => Gd3.Length > 3 ? Gd3[3] : string.Empty;
+    public string SystemEn => Gd3.Length > 4 ? Gd3[4] : string.Empty;
+    public string SystemJp => Gd3.Length > 5 ? Gd3[5] : string.Empty;
+    public string AuthorEn => Gd3.Length > 6 ? Gd3[6] : string.Empty;
+    public string AuthorJp => Gd3.Length > 7 ? Gd3[7] : string.Empty;
+    public string ReleaseDate => Gd3.Length > 8 ? Gd3[8] : string.Empty;
+    public string Creator => Gd3.Length > 9 ? Gd3[9] : string.Empty;
+    public string Notes => Gd3.Length > 10 ? Gd3[10] : string.Empty;
+
+    public string VersionString => $"{(Version >> 8) & 0xFF:X}.{Version & 0xFF:X2}";
+}
+
+public sealed record VgmChipInfo(
+    VgmChipKey Key,
+    uint Variant,
+    ulong ClockHz,
+    ulong RequiredCaps)
+{
+    public string DisplayName => VgmChipNames.GetDisplayName(Key.Chip, Variant);
+}
+
+public sealed record VgmCoreInfo(
+    uint Chip,
+    uint Variant,
+    bool External,
+    ulong Capabilities,
+    string Id,
+    string Version,
+    string Revision,
+    string License)
+{
+    public string DisplayName => VgmChipNames.GetDisplayName(Chip, Variant);
+}
+
+public sealed record VgmTrackInfo(
+    VgmSelection Selection,
+    uint Channels,
+    VgmChipKey Key,
+    VgmCoreInfo Core,
+    ulong ClockHz,
+    ulong RequiredCaps,
+    ulong RateNum,
+    ulong RateDen,
+    double Gain,
+    bool Mute,
+    bool Solo);
+
+public sealed record VgmPositionInfo(
+    uint Rate,
+    bool Fading,
+    bool Ended,
+    ulong Frame,
+    ulong PlayTick,
+    ulong FileTick,
+    ulong CompletedLoops,
+    ulong TotalFrames,
+    ulong TrackCount,
+    double Peak,
+    bool HasTotal);
+
+public sealed record VgmDiagnosticInfo(
+    VgmStatus Status,
+    string Message,
+    bool HasSource,
+    bool HasChip,
+    bool HasOpcode,
+    uint Opcode,
+    ulong Offset,
+    ulong Tick,
+    ulong Order,
+    VgmChipKey Key);
+
+public sealed class VgmLimitsConfig
+{
+    public ulong Input { get; set; }
+    public ulong Decoded { get; set; }
+    public ulong Gd3 { get; set; }
+    public ulong Banks { get; set; }
+    public ulong Memory { get; set; }
+    public ulong Commands { get; set; }
+    public ulong SameTick { get; set; }
+    public ulong StreamWrites { get; set; }
+}
+
+public sealed class VgmOpenConfig
+{
+    public uint Rate { get; set; } = 48000;
+    public VgmLoopMode LoopMode { get; set; } = VgmLoopMode.Auto;
+    public VgmQuality Quality { get; set; } = VgmQuality.Sinc;
+    public ulong Repeats { get; set; }
+    public ulong LimitTicks { get; set; }
+    public double FadeSeconds { get; set; }
+    public double MasterGain { get; set; } = 1.0;
+    public byte[]? OpllMelody { get; set; }
+    public byte[]? Vrc7Melody { get; set; }
+    public byte[]? OpnaRhythm { get; set; }
+    public byte[]? OpllRhythm { get; set; }
+    public byte[]? OpllBank { get; set; }
+    public uint MelodyMode { get; set; }
+    public bool CheckCrc { get; set; }
+    public uint OpnaCrc32 { get; set; }
+}
+
+public readonly record struct VgmTapRequest(
+    VgmChipKey Key,
+    VgmTapPoint Point,
+    float[] Samples,
+    ulong CapacityFrames);
+
+public sealed class VgmPlayerException : Exception
+{
+    public VgmStatus Status { get; }
+    public VgmDiagnosticInfo? Diagnostic { get; }
+
+    public VgmPlayerException(string operation, VgmStatus status, VgmDiagnosticInfo? diagnostic = null)
+        : base(FormatMessage(operation, status, diagnostic))
+    {
+        Status = status;
+        Diagnostic = diagnostic;
+    }
+
+    private static string FormatMessage(string operation, VgmStatus status, VgmDiagnosticInfo? diag)
+    {
+        if (diag is null || string.IsNullOrWhiteSpace(diag.Message))
+            return $"{operation} failed ({status}).";
+
+        string loc = diag.HasSource ? $" [offset=0x{diag.Offset:X}, tick={diag.Tick}]" : string.Empty;
+        string chip = diag.HasChip ? $" [chip={VgmChipNames.GetDisplayName(diag.Key.Chip, 0)}#{diag.Key.Instance}]" : string.Empty;
+        return $"{operation} failed ({status}): {diag.Message}{chip}{loc}";
+    }
+}

@@ -1,0 +1,17 @@
+# Build outputs
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+.idea/
+.vscode/
+
+# Test & runtime data
+TestResults/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.wav

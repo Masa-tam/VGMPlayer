@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VGMPlayer.App</RootNamespace>
+    <AssemblyName>VGMPlayer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\VGMPlayer.Native\VGMPlayer.Native.csproj" />
+    <ProjectReference Include="..\VGMPlayer.Core\VGMPlayer.Core.csproj" />
+    <ProjectReference Include="..\VGMPlayer.Data\VGMPlayer.Data.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.*" />
+    <PackageReference Include="SkiaSharp" Version="3.119.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\native\win-x64\vgmplay.dll" Link="vgmplay.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\native\win-x64\LICENSE" Link="THIRD_PARTY\libvgmplay\LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\native\win-x64\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY\libvgmplay\THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\native\win-x64\VERSION.txt" Link="THIRD_PARTY\libvgmplay\VERSION.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

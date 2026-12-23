@@ -8,7 +8,11 @@
     <AssemblyName>VGMPlayer</AssemblyName>
     <AssemblyTitle>VGMPlayer</AssemblyTitle>
     <Description>Windows GUI VGM / VGZ Player powered by libvgmplay</Description>
+    <ApplicationIcon>Assets\VGMPlayer.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\VGMPlayer.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VGMPlayer.Native\VGMPlayer.Native.csproj" />
     <ProjectReference Include="..\VGMPlayer.Core\VGMPlayer.Core.csproj" />

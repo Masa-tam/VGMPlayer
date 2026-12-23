@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -47,7 +48,7 @@ public sealed class TrayIconService : IDisposable
         _source = HwndSource.FromHwnd(_hwnd) ?? throw new InvalidOperationException("Window handle unavailable.");
         _source.AddHook(WndProc);
 
-        _hIcon = CreateWaveformIcon(out _ownsIcon);
+        _hIcon = LoadAppIcon(out _ownsIcon);
         _menu = BuildMenu();
 
         var data = CreateNotifyIconData(tooltip);
@@ -124,6 +125,72 @@ public sealed class TrayIconService : IDisposable
             }
         }
         return IntPtr.Zero;
+    }
+
+    private static IntPtr LoadAppIcon(out bool ownsIcon)
+    {
+        try
+        {
+            var uri = new Uri("pack://application:,,,/Assets/VGMPlayer.ico", UriKind.Absolute);
+            var streamInfo = Application.GetResourceStream(uri);
+            if (streamInfo?.Stream is not null)
+            {
+                using var ms = new MemoryStream();
+                streamInfo.Stream.CopyTo(ms);
+                byte[] ico = ms.ToArray();
+                IntPtr hIcon = CreateIconFromIcoBytes(ico, desiredSize: 32);
+                if (hIcon != IntPtr.Zero)
+                {
+                    ownsIcon = true;
+                    return hIcon;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to procedural icon below
+        }
+
+        return CreateWaveformIcon(out ownsIcon);
+    }
+
+    private static IntPtr CreateIconFromIcoBytes(byte[] ico, int desiredSize)
+    {
+        if (ico.Length < 6)
+            return IntPtr.Zero;
+
+        ushort count = BitConverter.ToUInt16(ico, 4);
+        int bestOffset = -1;
+        int bestLength = 0;
+        int bestDiff = int.MaxValue;
+
+        for (int i = 0; i < count; i++)
+        {
+            int entry = 6 + i * 16;
+            if (entry + 16 > ico.Length)
+                break;
+
+            int w = ico[entry] == 0 ? 256 : ico[entry];
+            int length = BitConverter.ToInt32(ico, entry + 8);
+            int offset = BitConverter.ToInt32(ico, entry + 12);
+            if (offset < 0 || length <= 0 || offset + length > ico.Length)
+                continue;
+
+            int diff = Math.Abs(w - desiredSize);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                bestOffset = offset;
+                bestLength = length;
+            }
+        }
+
+        if (bestOffset < 0)
+            return IntPtr.Zero;
+
+        byte[] frame = new byte[bestLength];
+        Buffer.BlockCopy(ico, bestOffset, frame, 0, bestLength);
+        return CreateIconFromResourceEx(frame, (uint)frame.Length, fIcon: true, 0x00030000, desiredSize, desiredSize, 0);
     }
 
     private static IntPtr CreateWaveformIcon(out bool ownsIcon)
@@ -249,6 +316,16 @@ public sealed class TrayIconService : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateIconFromResourceEx(
+        byte[] pbIconBits,
+        uint cbIconBits,
+        [MarshalAs(UnmanagedType.Bool)] bool fIcon,
+        uint dwVersion,
+        int cxDesired,
+        int cyDesired,
+        uint uFlags);
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreateIconIndirect(ref IconInfo piconinfo);

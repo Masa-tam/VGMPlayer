@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:VGMPlayer.App.Controls"
         Title="VGMPlayer"
+        Icon="pack://application:,,,/Assets/VGMPlayer.ico"
         Width="1360" Height="820"
         MinWidth="1020" MinHeight="640"
         Background="{DynamicResource BgBrush}"

@@ -6,6 +6,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>VGMPlayer.App</RootNamespace>
     <AssemblyName>VGMPlayer</AssemblyName>
+    <AssemblyTitle>VGMPlayer</AssemblyTitle>
+    <Description>Windows GUI VGM / VGZ Player powered by libvgmplay</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\VGMPlayer.Native\VGMPlayer.Native.csproj" />

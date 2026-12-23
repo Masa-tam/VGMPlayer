@@ -251,6 +251,20 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void ParseMode_ConstantsAndOverride_MatchPlayerHeader()
+    {
+        Assert.Equal(0u, (uint)VgmParseMode.Strict);
+        Assert.Equal(1u, (uint)VgmParseMode.Compat);
+
+        var app = new AppSettings { DefaultParseMode = VgmParseMode.Strict };
+        var track = new TrackRecord { Id = 1, Path = "dummy.vgm" };
+        Assert.Equal(VgmParseMode.Strict, VgmDatabase.ResolvePlaybackSettings(track, app).ParseMode);
+
+        track.Override = new TrackOverrideRecord { TrackId = 1, ParseMode = VgmParseMode.Compat };
+        Assert.Equal(VgmParseMode.Compat, VgmDatabase.ResolvePlaybackSettings(track, app).ParseMode);
+    }
+
+    [Fact]
     public void EndToEnd_ScanDatabaseAnalyzeExportAndPlay()
     {
         string vgmPath = Path.Combine(_tempDir, "tone_loop.vgm");

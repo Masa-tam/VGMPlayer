@@ -176,6 +176,24 @@ public partial class MainWindow : Window
         VolumeSlider.Value = _settings.MasterVolume;
         VolumeText.Text = $"{Math.Round(_settings.MasterVolume * 100)}%";
         UpdateRepeatModeButton();
+        UpdateParseModeButton();
+    }
+
+    private void UpdateParseModeButton()
+    {
+        ParseModeStatusBtn.Content = _settings.DefaultParseMode == VgmParseMode.Compat
+            ? "解析: Compat"
+            : "解析: Strict";
+    }
+
+    private void ToggleParseMode_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.DefaultParseMode = _settings.DefaultParseMode == VgmParseMode.Compat
+            ? VgmParseMode.Strict
+            : VgmParseMode.Compat;
+        _db.SaveSettings(_settings);
+        UpdateParseModeButton();
+        StatusMessageText.Text = $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。";
     }
 
     private void UiTimer_Tick(object? sender, EventArgs e)

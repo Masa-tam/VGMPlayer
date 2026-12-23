@@ -56,6 +56,7 @@ public partial class TrackOverrideDialog : Window
             chipsSb.AppendLine($"• {c.DisplayName} #{c.Instance}  ({c.ClockHz:N0} Hz, ID=0x{c.ChipId:X2}, Var={c.Variant})");
         ChipsBox.Text = chipsSb.Length > 0 ? chipsSb.ToString().TrimEnd() : "(なし)";
 
+        var wb = new StringBuilder();
         try
         {
             if (track.IsMissing)
@@ -64,27 +65,36 @@ public partial class TrackOverrideDialog : Window
                 return;
             }
             var settings = VgmDatabase.ResolvePlaybackSettings(track, appSettings);
+            wb.AppendLine($"実効解析モード: {settings.ParseMode} ({(int)settings.ParseMode})");
+
             byte[] data = System.IO.File.ReadAllBytes(track.Path);
-            var (limits, _) = VgmPlayerHandle.GetDefaults();
+            var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+            var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
             using var player = new VgmPlayerHandle();
             player.AddStandard();
             player.Probe(data, settings.ParseMode, limits);
+            var info = player.GetInfo();
+            var plan = LoopOptionsBuilder.Build(info, headerLoop, settings, limits, defaults);
+            ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
+            ExternalBankLoader.ApplyTo(player, plan.OpenConfig, settings.Banks);
+            player.Open(plan.OpenConfig);
+
             var warns = player.GetWarnings();
             if (warns.Count == 0)
             {
-                WarningsBox.Text = "警告はありません。";
+                wb.AppendLine("警告はありません。");
             }
             else
             {
-                var wb = new StringBuilder();
                 foreach (var w in warns)
                     wb.AppendLine($"[{w.Status}] {w.Message}" + (w.HasSource ? $" (offset=0x{w.Offset:X}, tick={w.Tick})" : ""));
-                WarningsBox.Text = wb.ToString().TrimEnd();
             }
+            WarningsBox.Text = wb.ToString().TrimEnd();
         }
         catch (Exception ex)
         {
-            WarningsBox.Text = $"検査エラー: {ex.Message}";
+            wb.AppendLine($"検査エラー: {ex.Message}");
+            WarningsBox.Text = wb.ToString().TrimEnd();
         }
     }
 

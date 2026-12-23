@@ -69,8 +69,29 @@ public abstract class SkiaBitmapControl : FrameworkElement
 
 public sealed class MasterVisualizerControl : SkiaBitmapControl
 {
+    private static readonly SKTypeface UiTypeface = ResolveJapaneseTypeface(SKFontStyle.Normal);
+    private static readonly SKTypeface UiBoldTypeface = ResolveJapaneseTypeface(SKFontStyle.Bold);
+
     private VisualizerSnapshot? _snapshot;
     private bool _isDark = true;
+
+    private static SKTypeface ResolveJapaneseTypeface(SKFontStyle style)
+    {
+        string[] candidates = ["Yu Gothic UI", "Meiryo UI", "Meiryo", "Noto Sans JP", "MS UI Gothic"];
+        foreach (string name in candidates)
+        {
+            var tf = SKFontManager.Default.MatchFamily(name, style);
+            if (tf is not null && tf.ContainsGlyph('あ') && tf.ContainsGlyph('A'))
+                return tf;
+            tf?.Dispose();
+        }
+
+        var matched = SKFontManager.Default.MatchCharacter("Yu Gothic UI", style, ["ja-JP", "ja"], 'あ');
+        if (matched is not null)
+            return matched;
+
+        return SKFontManager.Default.MatchCharacter('あ') ?? SKTypeface.Default;
+    }
 
     public void UpdateSnapshot(VisualizerSnapshot snapshot, bool isDark)
     {
@@ -95,9 +116,8 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
 
         using var panelPaint = new SKPaint { Color = panel, IsAntialias = true };
         using var borderPaint = new SKPaint { Color = grid, IsStroke = true, StrokeWidth = 1f, IsAntialias = true };
-        using var labelFont = new SKFont(SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Normal), 10f);
-        using var valueFont = new SKFont(SKTypeface.FromFamilyName("Consolas", SKFontStyle.Bold), 12f);
-        using var titleFont = new SKFont(SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold), 10.5f);
+        using var labelFont = new SKFont(UiTypeface, 10f);
+        using var titleFont = new SKFont(UiBoldTypeface, 10.5f);
         using var textPaint = new SKPaint { Color = text, IsAntialias = true };
         using var mutedPaint = new SKPaint { Color = muted, IsAntialias = true };
 
@@ -110,7 +130,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         // 1. Stereo Level Meter + LUFS readout
         var meterRect = new SKRect(pad, pad, width - pad, pad + meterH);
         DrawCard(canvas, meterRect, panelPaint, borderPaint);
-        DrawStereoMeters(canvas, meterRect, _snapshot, grid, textPaint, mutedPaint, labelFont, valueFont, titleFont, green, amber, red);
+        DrawStereoMeters(canvas, meterRect, _snapshot, grid, textPaint, mutedPaint, labelFont, titleFont, green, amber, red);
 
         // 2. Spectrum Analyzer
         var specRect = new SKRect(pad, meterRect.Bottom + pad, width - pad, meterRect.Bottom + pad + specH);
@@ -132,7 +152,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
     private static void DrawStereoMeters(
         SKCanvas canvas, SKRect rect, VisualizerSnapshot? snap,
         SKColor grid, SKPaint textPaint, SKPaint mutedPaint,
-        SKFont labelFont, SKFont valueFont, SKFont titleFont,
+        SKFont labelFont, SKFont titleFont,
         SKColor green, SKColor amber, SKColor red)
     {
         float left = rect.Left + 10f;
@@ -154,12 +174,14 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         DrawMeterBar(canvas, "L", new SKRect(barLeft, rect.Top + 21f, barRight, rect.Top + 32f), pL, rL, hL, grid, mutedPaint, labelFont, green, amber, red);
         DrawMeterBar(canvas, "R", new SKRect(barLeft, rect.Top + 37f, barRight, rect.Top + 48f), pR, rR, hR, grid, mutedPaint, labelFont, green, amber, red);
 
-        // dB scale ticks
-        float[] ticks = [-60f, -36f, -24f, -12f, -6f, -1f, 0f];
+        // dB scale ticks (avoid -1/0 overlap)
+        float[] ticks = [-60f, -36f, -24f, -12f, -6f, 0f];
         foreach (float db in ticks)
         {
             float tx = barLeft + DbToNorm(db, -60f, 0f) * (barRight - barLeft);
-            canvas.DrawText(db == 0f ? "0" : $"{db:0}", tx - 6f, rect.Top + 58f, labelFont, mutedPaint);
+            string label = db == 0f ? "0" : $"{db:0}";
+            float offset = db == 0f ? -4f : -7f;
+            canvas.DrawText(label, tx + offset, rect.Top + 58f, labelFont, mutedPaint);
         }
 
         // LUFS summary on right side

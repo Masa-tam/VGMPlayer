@@ -51,22 +51,49 @@ public sealed record TrackPlaybackSettings
     public double? MeasuredLufs { get; init; }
     public BankSettings Banks { get; init; } = new();
     public IReadOnlyDictionary<VgmChipKey, string>? CoreChoices { get; init; }
+    public IReadOnlyList<(uint ChipId, uint Variant, uint Instance)>? UsedChips { get; init; }
 
     public string ComputeAnalysisConfigHash()
     {
+        bool checkAll = UsedChips is null;
+        bool hasOpna = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2608);
+        bool hasYm2413 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2413 && c.Variant == 0);
+        bool hasVrc7 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2413 && c.Variant == 1);
+
         var sb = new StringBuilder();
-        sb.Append("v1|").Append((int)ParseMode).Append('|');
-        sb.Append(Banks.OpnaRhythmPath ?? "").Append('|')
-          .Append(Banks.CheckOpnaCrc ? Banks.OpnaCrc32.ToString("X8") : "").Append('|')
-          .Append(Banks.OpllMelodyPath ?? "").Append('|')
-          .Append(Banks.OpllRhythmPath ?? "").Append('|')
-          .Append(Banks.OpllBankPath ?? "").Append('|')
-          .Append(Banks.Vrc7MelodyPath ?? "").Append('|')
-          .Append(Banks.MelodyMode).Append('|');
+        sb.Append("v2|").Append((int)ParseMode).Append('|');
+
+        if (hasOpna)
+        {
+            sb.Append("opna:")
+              .Append(Banks.OpnaRhythmPath ?? "").Append('|')
+              .Append(Banks.CheckOpnaCrc ? Banks.OpnaCrc32.ToString("X8") : "").Append('|');
+        }
+        if (hasYm2413)
+        {
+            sb.Append("opll:")
+              .Append(Banks.OpllMelodyPath ?? "").Append('|')
+              .Append(Banks.OpllRhythmPath ?? "").Append('|')
+              .Append(Banks.OpllBankPath ?? "").Append('|')
+              .Append(Banks.MelodyMode).Append('|');
+        }
+        if (hasVrc7)
+        {
+            sb.Append("vrc7:")
+              .Append(Banks.Vrc7MelodyPath ?? "").Append('|')
+              .Append(Banks.MelodyMode).Append('|');
+        }
+
         if (CoreChoices is not null)
         {
             foreach (var kv in CoreChoices.OrderBy(k => k.Key.Chip).ThenBy(k => k.Key.Instance))
-                sb.Append($"{kv.Key.Chip:X2}:{kv.Key.Instance}={kv.Value};");
+            {
+                bool applies = checkAll || (kv.Key.Instance == VgmConstants.AllInstances
+                    ? UsedChips!.Any(c => c.ChipId == kv.Key.Chip)
+                    : UsedChips!.Any(c => c.ChipId == kv.Key.Chip && c.Instance == kv.Key.Instance));
+                if (applies)
+                    sb.Append($"{kv.Key.Chip:X2}:{kv.Key.Instance}={kv.Value};");
+            }
         }
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash);

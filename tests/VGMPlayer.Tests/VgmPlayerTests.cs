@@ -265,6 +265,23 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void AnalysisConfigHash_OnlyIncludesSettingsForUsedChips()
+    {
+        var baseBanks = new BankSettings { MelodyMode = 0, OpllMelodyPath = null };
+        var changedBanks = new BankSettings { MelodyMode = 1, OpllMelodyPath = "ym2413.bin", OpnaRhythmPath = "rhythm.bin" };
+
+        // SN76489-only track should NOT be invalidated by OPLL / OPNA bank changes
+        var psgBase = new TrackPlaybackSettings { FilePath = "psg.vgm", Banks = baseBanks, UsedChips = [(0x00, 0, 0)] };
+        var psgChanged = new TrackPlaybackSettings { FilePath = "psg.vgm", Banks = changedBanks, UsedChips = [(0x00, 0, 0)] };
+        Assert.Equal(psgBase.ComputeAnalysisConfigHash(), psgChanged.ComputeAnalysisConfigHash());
+
+        // YM2413 track SHOULD be invalidated when OPLL melody settings change
+        var opllBase = new TrackPlaybackSettings { FilePath = "opll.vgm", Banks = baseBanks, UsedChips = [(0x01, 0, 0)] };
+        var opllChanged = new TrackPlaybackSettings { FilePath = "opll.vgm", Banks = changedBanks, UsedChips = [(0x01, 0, 0)] };
+        Assert.NotEqual(opllBase.ComputeAnalysisConfigHash(), opllChanged.ComputeAnalysisConfigHash());
+    }
+
+    [Fact]
     public void EndToEnd_ScanDatabaseAnalyzeExportAndPlay()
     {
         string vgmPath = Path.Combine(_tempDir, "tone_loop.vgm");

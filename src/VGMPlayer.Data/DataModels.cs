@@ -125,6 +125,7 @@ public sealed class TrackRecord
 
     public List<TrackChipRecord> Chips { get; set; } = [];
     public TrackAnalysisRecord? Analysis { get; set; }
+    public bool AnalysisStale { get; set; }
     public TrackOverrideRecord? Override { get; set; }
 
     public bool IsMissing => !File.Exists(Path);
@@ -163,7 +164,7 @@ public sealed class TrackRecord
     }
 
     public string LufsText => Analysis is not null && double.IsFinite(Analysis.IntegratedLufs)
-        ? $"{Analysis.IntegratedLufs:F1}"
+        ? (AnalysisStale ? $"{Analysis.IntegratedLufs:F1}*" : $"{Analysis.IntegratedLufs:F1}")
         : "未解析";
 
     public string StatusBadge

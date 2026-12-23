@@ -843,6 +843,7 @@ public sealed class VgmDatabase : IDisposable
             MeasuredLufs = null,
             Banks = mergedBanks,
             CoreChoices = mergedCores,
+            UsedChips = track.Chips.Select(c => (c.ChipId, c.Variant, c.Instance)).ToList(),
         };
 
         string currentHash = draft.ComputeAnalysisConfigHash();
@@ -853,6 +854,23 @@ public sealed class VgmDatabase : IDisposable
                 : null;
 
         return draft with { MeasuredLufs = validMeasured };
+    }
+
+    public static void MarkAnalysisFreshness(IEnumerable<TrackRecord> tracks, AppSettings app)
+    {
+        foreach (var track in tracks)
+        {
+            if (track.Analysis is null)
+            {
+                track.AnalysisStale = false;
+                continue;
+            }
+            var settings = ResolvePlaybackSettings(track, app);
+            track.AnalysisStale = !string.Equals(
+                track.Analysis.ConfigHash,
+                settings.ComputeAnalysisConfigHash(),
+                StringComparison.Ordinal);
+        }
     }
 
     public void Dispose()

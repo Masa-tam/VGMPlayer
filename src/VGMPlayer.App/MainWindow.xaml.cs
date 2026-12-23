@@ -193,6 +193,7 @@ public partial class MainWindow : Window
             : VgmParseMode.Compat;
         _db.SaveSettings(_settings);
         UpdateParseModeButton();
+        RefreshTrackList();
         StatusMessageText.Text = $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。";
     }
 
@@ -396,12 +397,16 @@ public partial class MainWindow : Window
             DualChipOnly = _dualChipOnly,
             WarningsOnly = _statusFilter == "Warn",
             OpnaOnly = _statusFilter == "Opna",
-            UnanalyzedOnly = _statusFilter == "Unanalyzed",
+            UnanalyzedOnly = false,
             MissingOnly = _statusFilter == "Missing",
             PlaylistId = _activePlaylistId,
         };
 
         var rows = _db.SearchTracks(query);
+        VgmDatabase.MarkAnalysisFreshness(rows, _settings);
+        if (_statusFilter == "Unanalyzed")
+            rows = rows.Where(r => r.Analysis is null || r.AnalysisStale).ToList();
+
         _visibleTracks.Clear();
         foreach (var r in rows)
             _visibleTracks.Add(r);
@@ -475,12 +480,22 @@ public partial class MainWindow : Window
 
     private void OnAnalysisCompleted(TrackAnalysisRecord rec)
     {
+        TrackRecord? matching = null;
         foreach (var tr in _visibleTracks.Where(t => t.Id == rec.TrackId))
+        {
             tr.Analysis = rec;
+            tr.AnalysisStale = false;
+            matching ??= tr;
+        }
+        foreach (var tr in _playQueue.Where(t => t.Id == rec.TrackId))
+        {
+            tr.Analysis = rec;
+            tr.AnalysisStale = false;
+            matching ??= tr;
+        }
         TrackGrid.Items.Refresh();
 
         var snap = _engine.GetSnapshot();
-        var matching = _visibleTracks.FirstOrDefault(t => t.Id == rec.TrackId);
         if (matching is not null && !string.IsNullOrEmpty(snap.CurrentFilePath) &&
             string.Equals(snap.CurrentFilePath, matching.Path, StringComparison.OrdinalIgnoreCase))
         {
@@ -508,7 +523,7 @@ public partial class MainWindow : Window
 
         var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
         _engine.Play(eff);
-        _analyzer.EnqueueIfNeeded(track, _settings);
+        _analyzer.EnqueueIfNeeded(track, _settings, priority: true);
         StatusMessageText.Text = $"再生中: {track.DisplayTitle}";
     }
 

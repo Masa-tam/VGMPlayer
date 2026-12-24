@@ -5,17 +5,21 @@ namespace VGMPlayer.Data;
 
 public sealed class AnalysisWorker : IDisposable
 {
+    private readonly record struct QueueItem(long TrackId, TrackPlaybackSettings Settings, string ConfigHash, bool Force);
+
     private readonly VgmDatabase _db;
-    private readonly ConcurrentQueue<(long TrackId, TrackPlaybackSettings Settings)> _priorityQueue = new();
-    private readonly ConcurrentQueue<(long TrackId, TrackPlaybackSettings Settings)> _queue = new();
-    private readonly ConcurrentDictionary<long, byte> _enqueuedIds = new();
+    private readonly ConcurrentQueue<QueueItem> _priorityQueue = new();
+    private readonly ConcurrentQueue<QueueItem> _queue = new();
+    private readonly ConcurrentDictionary<long, string> _enqueuedHashes = new();
     private readonly ConcurrentDictionary<long, string> _completedHashes = new();
     private readonly AutoResetEvent _signal = new(false);
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _workerThread;
+    private int _activeCount;
     private volatile bool _disposed;
 
-    public int PendingCount => _priorityQueue.Count + _queue.Count;
+    public bool IsAnalyzing => Volatile.Read(ref _activeCount) > 0;
+    public int PendingCount => _priorityQueue.Count + _queue.Count + Volatile.Read(ref _activeCount);
 
     public event Action<TrackAnalysisRecord>? AnalysisCompleted;
     public event Action<long, string>? AnalysisFailed;
@@ -32,37 +36,57 @@ public sealed class AnalysisWorker : IDisposable
         _workerThread.Start();
     }
 
-    public void Enqueue(long trackId, TrackPlaybackSettings settings, bool priority = false)
+    public void InvalidateTrack(long trackId)
     {
-        if (_disposed)
-            return;
-
-        if (priority)
-        {
-            _enqueuedIds.TryAdd(trackId, 0);
-            _priorityQueue.Enqueue((trackId, settings));
-            _signal.Set();
-            return;
-        }
-
-        if (!_enqueuedIds.TryAdd(trackId, 0))
-            return;
-
-        _queue.Enqueue((trackId, settings));
-        _signal.Set();
+        _completedHashes.TryRemove(trackId, out _);
+        _enqueuedHashes.TryRemove(trackId, out _);
     }
 
-    public void EnqueueIfNeeded(TrackRecord track, AppSettings appSettings, bool priority = false)
+    public bool Enqueue(long trackId, TrackPlaybackSettings settings, bool priority = false, bool force = false)
     {
-        if (track.IsMissing)
-            return;
+        if (_disposed)
+            return false;
+
+        string hash = settings.ComputeAnalysisConfigHash();
+        if (force)
+            _completedHashes.TryRemove(trackId, out _);
+        else if (_completedHashes.TryGetValue(trackId, out string? doneHash) &&
+                 string.Equals(doneHash, hash, StringComparison.Ordinal))
+            return false;
+
+        var item = new QueueItem(trackId, settings, hash, force);
+        if (priority || force)
+        {
+            _enqueuedHashes[trackId] = hash;
+            if (priority)
+                _priorityQueue.Enqueue(item);
+            else
+                _queue.Enqueue(item);
+            _signal.Set();
+            return true;
+        }
+
+        if (_enqueuedHashes.TryGetValue(trackId, out string? queuedHash) &&
+            string.Equals(queuedHash, hash, StringComparison.Ordinal))
+            return false;
+
+        _enqueuedHashes[trackId] = hash;
+        _queue.Enqueue(item);
+        _signal.Set();
+        return true;
+    }
+
+    public bool EnqueueIfNeeded(TrackRecord track, AppSettings appSettings, bool priority = false)
+    {
+        if (track.IsMissing || track.Status is "エラー" or "欠損")
+            return false;
 
         var settings = VgmDatabase.ResolvePlaybackSettings(track, appSettings);
         string desiredHash = settings.ComputeAnalysisConfigHash();
         if (track.Analysis is not null && string.Equals(track.Analysis.ConfigHash, desiredHash, StringComparison.Ordinal))
-            return;
+            return false;
 
-        Enqueue(track.Id, settings, priority);
+        return Enqueue(track.Id, settings, priority);
     }
 
     private void RunLoop()
@@ -78,18 +102,23 @@ public sealed class AnalysisWorker : IDisposable
 
             try
             {
-                string desiredHash = item.Settings.ComputeAnalysisConfigHash();
-                if (_completedHashes.TryGetValue(item.TrackId, out string? doneHash) &&
-                    string.Equals(doneHash, desiredHash, StringComparison.Ordinal))
+                if (!item.Force &&
+                    _completedHashes.TryGetValue(item.TrackId, out string? doneHash) &&
+                    string.Equals(doneHash, item.ConfigHash, StringComparison.Ordinal))
                     continue;
 
+                Volatile.Write(ref _activeCount, 1);
                 var result = LoudnessAnalyzer.AnalyzeFile(item.Settings, token);
+                double integratedLufs = double.IsFinite(result.IntegratedLufs) ? result.IntegratedLufs : -99.0;
+                double truePeakDb = double.IsFinite(result.TruePeakDb) ? result.TruePeakDb : -180.0;
+                double samplePeakDb = double.IsFinite(result.SamplePeakDb) ? result.SamplePeakDb : -180.0;
+
                 var rec = new TrackAnalysisRecord(
                     item.TrackId,
                     result.ConfigHash,
-                    result.IntegratedLufs,
-                    result.TruePeakDb,
-                    result.SamplePeakDb,
+                    integratedLufs,
+                    truePeakDb,
+                    samplePeakDb,
                     result.MeasuredTicks,
                     DateTime.UtcNow.ToString("O"));
 
@@ -107,7 +136,8 @@ public sealed class AnalysisWorker : IDisposable
             }
             finally
             {
-                _enqueuedIds.TryRemove(item.TrackId, out _);
+                Volatile.Write(ref _activeCount, 0);
+                _enqueuedHashes.TryRemove(new KeyValuePair<long, string>(item.TrackId, item.ConfigHash));
             }
         }
     }

@@ -391,6 +391,169 @@ public sealed class VgmPlayerTests : IDisposable
         engine.Stop();
     }
 
+    [Fact]
+    public void ImportIntoDatabase_OnTrackImported_AutomaticallyTriggersAnalysisWorker()
+    {
+        string vgmPath = Path.Combine(_tempDir, "auto_analyze.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "auto.db"));
+        var settings = new AppSettings();
+        using var worker = new AnalysisWorker(db);
+        using var done = new ManualResetEventSlim(false);
+        TrackAnalysisRecord? completed = null;
+        worker.AnalysisCompleted += rec =>
+        {
+            completed = rec;
+            done.Set();
+        };
+
+        var ids = LibraryScanner.ImportIntoDatabase(
+            db,
+            [vgmPath],
+            settings.DefaultParseMode,
+            onTrackImported: (id, fileChanged) =>
+            {
+                if (fileChanged)
+                    worker.InvalidateTrack(id);
+                var tr = db.GetTrackById(id);
+                if (tr is not null)
+                    worker.EnqueueIfNeeded(tr, settings);
+            });
+
+        Assert.Single(ids);
+        Assert.True(done.Wait(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(completed);
+        Assert.Equal(ids[0], completed!.TrackId);
+        Assert.True(double.IsFinite(completed.IntegratedLufs));
+
+        var reloaded = db.GetTrackById(ids[0]);
+        Assert.NotNull(reloaded?.Analysis);
+        Assert.Equal(completed.IntegratedLufs, reloaded!.Analysis!.IntegratedLufs);
+        Assert.False(worker.EnqueueIfNeeded(reloaded, settings));
+    }
+
+    [Fact]
+    public void Database_UpsertTrack_InvalidatesAnalysisOnFileChange_AndGetTracksByIds()
+    {
+        string vgmPath = Path.Combine(_tempDir, "replace.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "replace.db"));
+        var scanned1 = LibraryScanner.ScanFile(vgmPath, VgmParseMode.Compat);
+        long id = db.UpsertTrack(scanned1, out bool changed1);
+        Assert.False(changed1);
+
+        var settings = new AppSettings();
+        var rec1 = db.GetTrackById(id)!;
+        var hash = VgmDatabase.ResolvePlaybackSettings(rec1, settings).ComputeAnalysisConfigHash();
+        db.SaveAnalysis(new TrackAnalysisRecord(id, hash, -16.5, -1.0, -2.0, rec1.Ticks, DateTime.UtcNow.ToString("O")));
+        db.SaveOverride(new TrackOverrideRecord { TrackId = id, TargetLufs = -14.0 });
+
+        var batch = db.GetTracksByIds([id, id]);
+        Assert.Single(batch);
+        Assert.Single(batch[0].Chips);
+        Assert.NotNull(batch[0].Analysis);
+        Assert.NotNull(batch[0].Override);
+        Assert.Equal(-14.0, batch[0].Override!.TargetLufs);
+
+        // Modify file content/length/mtime and re-import
+        File.WriteAllBytes(vgmPath, BuildTestSilentVgm());
+        File.SetLastWriteTimeUtc(vgmPath, DateTime.UtcNow.AddSeconds(5));
+
+        var scanned2 = LibraryScanner.ScanFile(vgmPath, VgmParseMode.Compat);
+        long id2 = db.UpsertTrack(scanned2, out bool changed2);
+        Assert.Equal(id, id2);
+        Assert.True(changed2);
+
+        var afterReplace = db.GetTrackById(id);
+        Assert.NotNull(afterReplace);
+        Assert.Null(afterReplace!.Analysis);
+    }
+
+    [Fact]
+    public void AnalysisWorker_NormalizesSilentTrackLufs_AndSupportsForceReanalyze()
+    {
+        string vgmPath = Path.Combine(_tempDir, "silent.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestSilentVgm());
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "silent.db"));
+        var settings = new AppSettings();
+        long id = db.UpsertTrack(LibraryScanner.ScanFile(vgmPath, settings.DefaultParseMode));
+        var track = db.GetTrackById(id)!;
+
+        using var worker = new AnalysisWorker(db);
+        int completedCount = 0;
+        TrackAnalysisRecord? lastRec = null;
+        var firstDone = new ManualResetEventSlim(false);
+        var secondDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += rec =>
+        {
+            lastRec = rec;
+            if (Interlocked.Increment(ref completedCount) == 1)
+                firstDone.Set();
+            else
+                secondDone.Set();
+        };
+
+        Assert.True(worker.EnqueueIfNeeded(track, settings));
+        Assert.True(firstDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(lastRec);
+        Assert.Equal(-99.0, lastRec!.IntegratedLufs);
+        Assert.Equal(-180.0, lastRec.TruePeakDb);
+        Assert.Equal(-180.0, lastRec.SamplePeakDb);
+
+        var reloaded = db.GetTrackById(id)!;
+        Assert.NotNull(reloaded.Analysis);
+        Assert.Equal(-99.0, reloaded.Analysis!.IntegratedLufs);
+        Assert.NotEqual("未解析", reloaded.LufsText);
+
+        // Normal Enqueue without force is skipped as already completed for this hash
+        var eff = VgmDatabase.ResolvePlaybackSettings(reloaded, settings);
+        Assert.False(worker.Enqueue(id, eff));
+
+        // Force reanalyze runs again in the same session
+        Assert.True(worker.Enqueue(id, eff, force: true));
+        Assert.True(secondDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, completedCount);
+    }
+
+    [Fact]
+    public void AnalysisWorker_EnqueuesUnanalyzedTracksOnStartup()
+    {
+        string vgm1 = Path.Combine(_tempDir, "startup1.vgm");
+        string vgm2 = Path.Combine(_tempDir, "startup2.vgm");
+        File.WriteAllBytes(vgm1, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+        File.WriteAllBytes(vgm2, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0x20));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "startup.db"));
+        var settings = new AppSettings();
+        long id1 = db.UpsertTrack(LibraryScanner.ScanFile(vgm1, settings.DefaultParseMode));
+        long id2 = db.UpsertTrack(LibraryScanner.ScanFile(vgm2, settings.DefaultParseMode));
+
+        // Simulate restarting app with unanalyzed tracks in DB
+        using var worker = new AnalysisWorker(db);
+        int doneCount = 0;
+        using var allDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += _ =>
+        {
+            if (Interlocked.Increment(ref doneCount) == 2)
+                allDone.Set();
+        };
+
+        int queued = 0;
+        foreach (var tr in db.SearchTracks(new TrackSearchQuery()))
+        {
+            if (worker.EnqueueIfNeeded(tr, settings))
+                queued++;
+        }
+
+        Assert.Equal(2, queued);
+        Assert.True(allDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(db.GetTrackById(id1)?.Analysis);
+        Assert.NotNull(db.GetTrackById(id2)?.Analysis);
+    }
+
     private sealed class NullAudioOutput : IAudioOutput
     {
         public int LatencyMs { get; private set; } = 100;
@@ -425,6 +588,29 @@ public sealed class VgmPlayerTests : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u); // data offset = 0x80
         vgm[0x7E] = loopBase;
         vgm[0x7F] = loopModifier;
+        data.CopyTo(vgm, 0x80);
+        return vgm;
+    }
+
+    private static byte[] BuildTestSilentVgm()
+    {
+        // 0x80-byte VGM 1.60 with SN76489 fully attenuated and slightly longer wait
+        byte[] data = [
+            0x50, 0x9F, 0x50, 0xBF, 0x50, 0xDF, 0x50, 0xFF,
+            0x61, 0x88, 0x58, // wait 22664 samples (~0.51s)
+            0x61, 0x88, 0x58, // wait 22664 samples (~0.51s)
+            0x66              // end
+        ];
+
+        byte[] vgm = new byte[0x80 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000160u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x0C, 4), 3579545u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 45328u);
+        BinaryPrimitives.WriteUInt16LittleEndian(vgm.AsSpan(0x28, 2), 0x0009);
+        vgm[0x2A] = 16;
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u);
         data.CopyTo(vgm, 0x80);
         return vgm;
     }

@@ -175,7 +175,18 @@ public sealed class VgmDatabase : IDisposable
         }
     }
 
-    public long UpsertTrack(TrackRecord track)
+    private const string TrackSelectColumns = """
+        t.id, t.path, t.file_size, t.mtime_utc, t.vgm_version, t.ticks, t.loop_ticks,
+        t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
+        t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
+        t.warning_count, t.status, t.added_at,
+        a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
+        o.json_data
+        """;
+
+    public long UpsertTrack(TrackRecord track) => UpsertTrack(track, out _);
+
+    public long UpsertTrack(TrackRecord track, out bool fileChanged)
     {
         lock (_sync)
         {
@@ -184,6 +195,30 @@ public sealed class VgmDatabase : IDisposable
 
             string fullPath = Path.GetFullPath(track.Path);
             string now = DateTime.UtcNow.ToString("O");
+            fileChanged = false;
+
+            using (var existingCmd = conn.CreateCommand())
+            {
+                existingCmd.Transaction = tx;
+                existingCmd.CommandText = """
+                    SELECT id, file_size, mtime_utc, ticks, loop_ticks
+                    FROM tracks
+                    WHERE path = $path;
+                    """;
+                existingCmd.Parameters.AddWithValue("$path", fullPath);
+                using var reader = existingCmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    long oldSize = reader.GetInt64(1);
+                    string oldMtime = reader.GetString(2);
+                    ulong oldTicks = (ulong)reader.GetInt64(3);
+                    ulong oldLoopTicks = (ulong)reader.GetInt64(4);
+                    fileChanged = oldSize != track.FileSize ||
+                                  !string.Equals(oldMtime, track.MtimeUtc, StringComparison.Ordinal) ||
+                                  oldTicks != track.Ticks ||
+                                  oldLoopTicks != track.LoopTicks;
+                }
+            }
 
             using (var cmd = conn.CreateCommand())
             {
@@ -270,8 +305,79 @@ public sealed class VgmDatabase : IDisposable
                 ins.ExecuteNonQuery();
             }
 
+            if (fileChanged)
+            {
+                using var delAnalysis = conn.CreateCommand();
+                delAnalysis.Transaction = tx;
+                delAnalysis.CommandText = "DELETE FROM track_analysis WHERE track_id = $id;";
+                delAnalysis.Parameters.AddWithValue("$id", track.Id);
+                delAnalysis.ExecuteNonQuery();
+            }
+
             tx.Commit();
             return track.Id;
+        }
+    }
+
+    public TrackRecord? GetTrackById(long trackId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT {TrackSelectColumns}
+                FROM tracks t
+                LEFT JOIN track_analysis a ON a.track_id = t.id
+                LEFT JOIN track_overrides o ON o.track_id = t.id
+                WHERE t.id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$id", trackId);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return null;
+            var rec = ReadTrackRecord(reader, hasPlaylistItemId: false);
+            reader.Close();
+            LoadChipsForTracks(conn, [rec]);
+            return rec;
+        }
+    }
+
+    public List<TrackRecord> GetTracksByIds(IEnumerable<long> trackIds)
+    {
+        var uniqueIds = trackIds.Distinct().ToList();
+        if (uniqueIds.Count == 0)
+            return [];
+
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            var results = new List<TrackRecord>(uniqueIds.Count);
+            const int batchSize = 500;
+            for (int i = 0; i < uniqueIds.Count; i += batchSize)
+            {
+                var batch = uniqueIds.GetRange(i, Math.Min(batchSize, uniqueIds.Count - i));
+                using var cmd = conn.CreateCommand();
+                var names = new string[batch.Count];
+                for (int j = 0; j < batch.Count; j++)
+                {
+                    names[j] = $"$id{j}";
+                    cmd.Parameters.AddWithValue(names[j], batch[j]);
+                }
+                cmd.CommandText = $"""
+                    SELECT {TrackSelectColumns}
+                    FROM tracks t
+                    LEFT JOIN track_analysis a ON a.track_id = t.id
+                    LEFT JOIN track_overrides o ON o.track_id = t.id
+                    WHERE t.id IN ({string.Join(",", names)});
+                    """;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    results.Add(ReadTrackRecord(reader, hasPlaylistItemId: false));
+            }
+
+            LoadChipsForTracks(conn, results);
+            return results;
         }
     }
 
@@ -282,13 +388,8 @@ public sealed class VgmDatabase : IDisposable
         {
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT t.id, t.path, t.file_size, t.mtime_utc, t.vgm_version, t.ticks, t.loop_ticks,
-                       t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
-                       t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
-                       t.warning_count, t.status, t.added_at,
-                       a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
-                       o.json_data
+            cmd.CommandText = $"""
+                SELECT {TrackSelectColumns}
                 FROM tracks t
                 LEFT JOIN track_analysis a ON a.track_id = t.id
                 LEFT JOIN track_overrides o ON o.track_id = t.id
@@ -417,12 +518,7 @@ public sealed class VgmDatabase : IDisposable
 
             cmd.CommandText = $"""
                 SELECT {selectPrefix}
-                       t.id, t.path, t.file_size, t.mtime_utc, t.vgm_version, t.ticks, t.loop_ticks,
-                       t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
-                       t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
-                       t.warning_count, t.status, t.added_at,
-                       a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
-                       o.json_data
+                       {TrackSelectColumns}
                 {fromClause}
                 {whereClause}
                 {orderBy};

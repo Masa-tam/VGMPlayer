@@ -27,6 +27,31 @@ public sealed class AppSettings
     public BankSettings Banks { get; set; } = new();
     public Dictionary<string, string> CoreChoices { get; set; } = new();
 
+    public AppSettings Clone() => new()
+    {
+        AudioDeviceId = AudioDeviceId,
+        SampleRate = SampleRate,
+        BufferLatencyMs = BufferLatencyMs,
+        MasterVolume = MasterVolume,
+        LoudnessEnabled = LoudnessEnabled,
+        TargetLufs = TargetLufs,
+        MaxBoostDb = MaxBoostDb,
+        DefaultLoopMode = DefaultLoopMode,
+        DefaultRepeats = DefaultRepeats,
+        DefaultFadeSeconds = DefaultFadeSeconds,
+        DefaultParseMode = DefaultParseMode,
+        RepeatMode = RepeatMode,
+        Theme = Theme,
+        MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        ActiveEqPresetName = ActiveEqPresetName,
+        EqEnabled = EqEnabled,
+        EqPreampDb = EqPreampDb,
+        EqAutoPreamp = EqAutoPreamp,
+        EqBandsDb = EqBandsDb.Length == BiquadEq15.BandCount ? (double[])EqBandsDb.Clone() : new double[BiquadEq15.BandCount],
+        Banks = Banks with { },
+        CoreChoices = new Dictionary<string, string>(CoreChoices),
+    };
+
     public EqConfiguration ToEqConfiguration() => new(
         EqEnabled,
         EqPreampDb,

@@ -94,6 +94,7 @@ public partial class MainWindow : Window
 
         RefreshPlaylists();
         RefreshTrackList();
+        EnqueueAllTracksNeedingAnalysis();
 
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
         _uiTimer.Tick += UiTimer_Tick;
@@ -267,7 +268,9 @@ public partial class MainWindow : Window
         EqEffectivePreampText.Text = $"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB";
 
         int pending = _analyzer.PendingCount;
-        AnalysisStatusText.Text = pending > 0 ? $"LUFS 解析待機: {pending} 曲" : string.Empty;
+        AnalysisStatusText.Text = pending > 0
+            ? (_analyzer.IsAnalyzing ? $"LUFS 解析中 (残り {pending} 曲)" : $"LUFS 解析待機: {pending} 曲")
+            : string.Empty;
     }
 
     private void UpdateChipMixer(VisualizerSnapshot snap)
@@ -463,15 +466,53 @@ public partial class MainWindow : Window
         }
     }
 
+    private void EnqueueTrackById(long trackId, bool fileChanged, AppSettings settingsSnapshot)
+    {
+        if (fileChanged)
+            _analyzer.InvalidateTrack(trackId);
+        var track = _db.GetTrackById(trackId);
+        if (track is not null)
+            _analyzer.EnqueueIfNeeded(track, settingsSnapshot);
+    }
+
+    private int EnqueueTracksByIds(IEnumerable<long> trackIds)
+    {
+        int count = 0;
+        foreach (var track in _db.GetTracksByIds(trackIds))
+        {
+            if (_analyzer.EnqueueIfNeeded(track, _settings))
+                count++;
+        }
+        return count;
+    }
+
+    private int EnqueueAllTracksNeedingAnalysis()
+    {
+        int count = 0;
+        foreach (var track in _db.SearchTracks(new TrackSearchQuery()))
+        {
+            if (_analyzer.EnqueueIfNeeded(track, _settings))
+                count++;
+        }
+        return count;
+    }
+
     private async Task ImportPathsAsync(IEnumerable<string> paths, long? targetPlaylistId)
     {
         StatusMessageText.Text = "ファイルをスキャン中...";
         var errors = new List<string>();
         var progress = new Progress<(int Done, int Total, string File)>(p =>
             StatusMessageText.Text = $"スキャン中 ({p.Done}/{p.Total}): {p.File}");
+        var settingsSnapshot = _settings.Clone();
 
         List<long> importedIds = await Task.Run(() =>
-            LibraryScanner.ImportIntoDatabase(_db, paths, _settings.DefaultParseMode, progress, errors: errors));
+            LibraryScanner.ImportIntoDatabase(
+                _db,
+                paths,
+                settingsSnapshot.DefaultParseMode,
+                progress,
+                errors: errors,
+                onTrackImported: (id, fileChanged) => EnqueueTrackById(id, fileChanged, settingsSnapshot)));
 
         if (targetPlaylistId.HasValue && importedIds.Count > 0)
             _db.AddPlaylistItems(targetPlaylistId.Value, importedIds);
@@ -479,14 +520,8 @@ public partial class MainWindow : Window
         RefreshPlaylists();
         RefreshTrackList();
 
-        // Queue background loudness analysis for imported tracks
-        foreach (var id in importedIds)
-        {
-            var track = _visibleTracks.FirstOrDefault(t => t.Id == id)
-                        ?? _db.SearchTracks(new TrackSearchQuery()).FirstOrDefault(t => t.Id == id);
-            if (track is not null)
-                _analyzer.EnqueueIfNeeded(track, _settings);
-        }
+        // Ensure any newly imported tracks needing analysis are queued if settings changed mid-scan
+        EnqueueTracksByIds(importedIds);
 
         StatusMessageText.Text = errors.Count == 0
             ? $"{importedIds.Count} 曲を登録しました。"
@@ -886,13 +921,12 @@ public partial class MainWindow : Window
         int count = 0;
         foreach (var tr in _visibleTracks)
         {
-            if (!tr.IsMissing)
-            {
-                _analyzer.EnqueueIfNeeded(tr, _settings);
+            if (!tr.IsMissing && _analyzer.EnqueueIfNeeded(tr, _settings))
                 count++;
-            }
         }
-        StatusMessageText.Text = $"{count} 曲の LUFS 解析チェックをキューに投入しました。";
+        StatusMessageText.Text = count > 0
+            ? $"{count} 曲の LUFS 解析をキューに投入しました。"
+            : "未解析の曲はありません。";
     }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
@@ -906,6 +940,7 @@ public partial class MainWindow : Window
             ApplySettingsToEngineAndUi();
             _chipMixerSignature = string.Empty; // refresh theme colors
             RefreshTrackList();
+            EnqueueAllTracksNeedingAnalysis();
             StatusMessageText.Text = "設定を保存しました。";
         }
     }
@@ -1010,7 +1045,9 @@ public partial class MainWindow : Window
                     try
                     {
                         var scanned = await Task.Run(() => LibraryScanner.ScanFile(entry.FilePath, _settings.DefaultParseMode));
-                        trackIds.Add(_db.UpsertTrack(scanned));
+                        long id = _db.UpsertTrack(scanned, out bool fileChanged);
+                        trackIds.Add(id);
+                        EnqueueTrackById(id, fileChanged, _settings);
                     }
                     catch
                     {
@@ -1028,6 +1065,7 @@ public partial class MainWindow : Window
             _activePlaylistId = plId;
             RefreshPlaylists();
             RefreshTrackList();
+            EnqueueTracksByIds(trackIds);
             StatusMessageText.Text = $"「{plName}」に {trackIds.Count} 曲をインポートしました。";
         }
         catch (Exception ex)
@@ -1134,7 +1172,7 @@ public partial class MainWindow : Window
         foreach (var tr in selected)
         {
             if (!tr.IsMissing)
-                _analyzer.Enqueue(tr.Id, VgmDatabase.ResolvePlaybackSettings(tr, _settings));
+                _analyzer.Enqueue(tr.Id, VgmDatabase.ResolvePlaybackSettings(tr, _settings), force: true);
         }
         StatusMessageText.Text = $"{selected.Count} 曲を再解析キューへ追加しました。";
     }

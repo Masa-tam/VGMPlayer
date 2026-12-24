@@ -93,7 +93,8 @@ public static class LibraryScanner
         VgmParseMode parseMode,
         IProgress<(int Done, int Total, string File)>? progress = null,
         CancellationToken cancellationToken = default,
-        List<string>? errors = null)
+        List<string>? errors = null,
+        Action<long, bool>? onTrackImported = null)
     {
         var files = ExpandPaths(inputPaths);
         var trackIds = new List<long>(files.Count);
@@ -105,8 +106,9 @@ public static class LibraryScanner
             try
             {
                 var record = ScanFile(file, parseMode);
-                long id = db.UpsertTrack(record);
+                long id = db.UpsertTrack(record, out bool fileChanged);
                 trackIds.Add(id);
+                onTrackImported?.Invoke(id, fileChanged);
             }
             catch (Exception ex)
             {

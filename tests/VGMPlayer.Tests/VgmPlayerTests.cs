@@ -554,6 +554,114 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.NotNull(db.GetTrackById(id2)?.Analysis);
     }
 
+    [Fact]
+    public void LoudnessMeter_ComputePlaylistLufs_UsesDurationWeightedEnergyAverage()
+    {
+        // Empty or silent-only -> null
+        Assert.Null(LoudnessMeter.ComputePlaylistLufs([]));
+        Assert.Null(LoudnessMeter.ComputePlaylistLufs([(-99.0, 44100), (double.NegativeInfinity, 44100)]));
+
+        // Single track matches its own LUFS
+        double? single = LoudnessMeter.ComputePlaylistLufs([(-20.5, 44100)]);
+        Assert.NotNull(single);
+        Assert.Equal(-20.5, single!.Value, precision: 6);
+
+        // Equal-weight energy average of -12 dB and -24 dB
+        double expectedEqual = LoudnessMeter.EnergyToLufs(
+            0.5 * (Math.Pow(10.0, (-12.0 + 0.691) / 10.0) + Math.Pow(10.0, (-24.0 + 0.691) / 10.0)));
+        double? equalAvg = LoudnessMeter.ComputePlaylistLufs([(-12.0, 1000), (-24.0, 1000)]);
+        Assert.NotNull(equalAvg);
+        Assert.Equal(expectedEqual, equalAvg!.Value, precision: 6);
+
+        // Weighted average pulls toward the longer track; silent track is excluded
+        double expectedWeighted = LoudnessMeter.EnergyToLufs(
+            (1.0 * Math.Pow(10.0, (-12.0 + 0.691) / 10.0) + 3.0 * Math.Pow(10.0, (-24.0 + 0.691) / 10.0)) / 4.0);
+        double? weightedAvg = LoudnessMeter.ComputePlaylistLufs([(-12.0, 1000), (-24.0, 3000), (-99.0, 99999)]);
+        Assert.NotNull(weightedAvg);
+        Assert.Equal(expectedWeighted, weightedAvg!.Value, precision: 6);
+    }
+
+    [Fact]
+    public void PlaylistLoudness_PreservesRelativeDynamicsInPlaybackSettingsAndWavExport()
+    {
+        string loudPath = Path.Combine(_tempDir, "loud.vgm");
+        string quietPath = Path.Combine(_tempDir, "quiet.vgm");
+        File.WriteAllBytes(loudPath, BuildTestToneVgmWithAttenuation(attenuation: 0));   // louder
+        File.WriteAllBytes(quietPath, BuildTestToneVgmWithAttenuation(attenuation: 8)); // ~16 dB quieter
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "pl_lufs.db"));
+        var app = new AppSettings
+        {
+            LoudnessEnabled = true,
+            LoudnessMode = LoudnessNormalizationMode.Playlist,
+            TargetLufs = -20.0,
+            MaxBoostDb = 20.0,
+            DefaultFadeSeconds = 0.0,
+        };
+        db.SaveSettings(app);
+        var loaded = db.LoadSettings();
+        Assert.Equal(LoudnessNormalizationMode.Playlist, loaded.LoudnessMode);
+        Assert.Equal(LoudnessNormalizationMode.Playlist, loaded.Clone().LoudnessMode);
+
+        long loudId = db.UpsertTrack(LibraryScanner.ScanFile(loudPath, loaded.DefaultParseMode));
+        long quietId = db.UpsertTrack(LibraryScanner.ScanFile(quietPath, loaded.DefaultParseMode));
+        var loudTrack = db.GetTrackById(loudId)!;
+        var quietTrack = db.GetTrackById(quietId)!;
+
+        var loudAnalysis = LoudnessAnalyzer.AnalyzeFile(VgmDatabase.ResolvePlaybackSettings(loudTrack, loaded));
+        var quietAnalysis = LoudnessAnalyzer.AnalyzeFile(VgmDatabase.ResolvePlaybackSettings(quietTrack, loaded));
+        db.SaveAnalysis(new TrackAnalysisRecord(loudId, loudAnalysis.ConfigHash, loudAnalysis.IntegratedLufs, loudAnalysis.TruePeakDb, loudAnalysis.SamplePeakDb, loudAnalysis.MeasuredTicks, DateTime.UtcNow.ToString("O")));
+        db.SaveAnalysis(new TrackAnalysisRecord(quietId, quietAnalysis.ConfigHash, quietAnalysis.IntegratedLufs, quietAnalysis.TruePeakDb, quietAnalysis.SamplePeakDb, quietAnalysis.MeasuredTicks, DateTime.UtcNow.ToString("O")));
+
+        double originalDiff = loudAnalysis.IntegratedLufs - quietAnalysis.IntegratedLufs;
+        Assert.True(originalDiff > 8.0, $"Expected noticeable difference, got {originalDiff:F2} dB");
+
+        long plId = db.CreatePlaylist("Album");
+        db.AddPlaylistItems(plId, [loudId, quietId]);
+
+        var stats = db.GetPlaylistLufsStats(plId, loaded);
+        Assert.Equal(2, stats.TotalCount);
+        Assert.Equal(2, stats.AnalyzedCount);
+        Assert.NotNull(stats.PlaylistLufs);
+        Assert.InRange(stats.PlaylistLufs!.Value, quietAnalysis.IntegratedLufs, loudAnalysis.IntegratedLufs);
+
+        // Stale track is excluded from playlist LUFS stats
+        db.SaveOverride(new TrackOverrideRecord { TrackId = quietId, ParseMode = VgmParseMode.Strict });
+        var staleStats = db.GetPlaylistLufsStats(plId, loaded);
+        Assert.Equal(2, staleStats.TotalCount);
+        Assert.Equal(1, staleStats.AnalyzedCount);
+        Assert.Equal(loudAnalysis.IntegratedLufs, staleStats.PlaylistLufs!.Value, precision: 6);
+        db.DeleteOverride(quietId);
+
+        // Export WAV in Track mode vs Playlist mode
+        loudTrack = db.GetTrackById(loudId)!;
+        quietTrack = db.GetTrackById(quietId)!;
+        double plLufs = db.GetPlaylistLufs(plId, loaded)!.Value;
+
+        string loudTrackWav = Path.Combine(_tempDir, "loud_track.wav");
+        string quietTrackWav = Path.Combine(_tempDir, "quiet_track.wav");
+        string loudPlWav = Path.Combine(_tempDir, "loud_pl.wav");
+        string quietPlWav = Path.Combine(_tempDir, "quiet_pl.wav");
+
+        var effLoudTrack = VgmDatabase.ResolvePlaybackSettings(loudTrack, loaded);
+        var effQuietTrack = VgmDatabase.ResolvePlaybackSettings(quietTrack, loaded);
+        WavExporter.Export(effLoudTrack, new WavExportOptions(loudTrackWav, VgmWavFormat.F32, 48000, true, false, true, loaded.TargetLufs, effLoudTrack.MeasuredLufs, loaded.MaxBoostDb, EqConfiguration.Flat, 1.0f));
+        WavExporter.Export(effQuietTrack, new WavExportOptions(quietTrackWav, VgmWavFormat.F32, 48000, true, false, true, loaded.TargetLufs, effQuietTrack.MeasuredLufs, loaded.MaxBoostDb, EqConfiguration.Flat, 1.0f));
+
+        var effLoudPl = VgmDatabase.ResolvePlaybackSettings(loudTrack, loaded, plLufs);
+        var effQuietPl = VgmDatabase.ResolvePlaybackSettings(quietTrack, loaded, plLufs);
+        Assert.Equal(plLufs, effLoudPl.MeasuredLufs!.Value, precision: 6);
+        Assert.Equal(plLufs, effQuietPl.MeasuredLufs!.Value, precision: 6);
+        WavExporter.Export(effLoudPl, new WavExportOptions(loudPlWav, VgmWavFormat.F32, 48000, true, false, true, loaded.TargetLufs, effLoudPl.MeasuredLufs, loaded.MaxBoostDb, EqConfiguration.Flat, 1.0f));
+        WavExporter.Export(effQuietPl, new WavExportOptions(quietPlWav, VgmWavFormat.F32, 48000, true, false, true, loaded.TargetLufs, effQuietPl.MeasuredLufs, loaded.MaxBoostDb, EqConfiguration.Flat, 1.0f));
+
+        double trackModeDiff = MeasureF32WavLufs(loudTrackWav) - MeasureF32WavLufs(quietTrackWav);
+        double playlistModeDiff = MeasureF32WavLufs(loudPlWav) - MeasureF32WavLufs(quietPlWav);
+
+        Assert.True(Math.Abs(trackModeDiff) < 1.0, $"Track mode should equalize tracks, diff={trackModeDiff:F2} dB");
+        Assert.True(Math.Abs(playlistModeDiff - originalDiff) < 1.0, $"Playlist mode should preserve diff={originalDiff:F2} dB, got {playlistModeDiff:F2} dB");
+    }
+
     private sealed class NullAudioOutput : IAudioOutput
     {
         public int LatencyMs { get; private set; } = 100;
@@ -613,5 +721,43 @@ public sealed class VgmPlayerTests : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u);
         data.CopyTo(vgm, 0x80);
         return vgm;
+    }
+
+    private static byte[] BuildTestToneVgmWithAttenuation(byte attenuation)
+    {
+        byte attenCmd = (byte)(0x90 | (attenuation & 0x0F));
+        byte[] data = [
+            0x50, 0x9F, 0x50, 0xBF, 0x50, 0xDF, 0x50, 0xFF,
+            0x50, 0x8E, 0x50, 0x0F, 0x50, attenCmd,
+            0x61, 0x44, 0xAC, // wait 44100 samples (1.0s)
+            0x66
+        ];
+
+        byte[] vgm = new byte[0x80 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000160u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x0C, 4), 3579545u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);
+        BinaryPrimitives.WriteUInt16LittleEndian(vgm.AsSpan(0x28, 2), 0x0009);
+        vgm[0x2A] = 16;
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u);
+        data.CopyTo(vgm, 0x80);
+        return vgm;
+    }
+
+    private static double MeasureF32WavLufs(string wavPath)
+    {
+        byte[] bytes = File.ReadAllBytes(wavPath);
+        uint sampleRate = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(24, 4));
+        int dataBytes = bytes.Length - 44;
+        int floatCount = dataBytes / 4;
+        float[] samples = new float[floatCount];
+        for (int i = 0; i < floatCount; i++)
+            samples[i] = BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(44 + i * 4, 4));
+
+        var meter = new LoudnessMeter(sampleRate);
+        meter.Process(samples, floatCount / 2, trackIntegrated: true);
+        return meter.FinalizeIntegrated();
     }
 }

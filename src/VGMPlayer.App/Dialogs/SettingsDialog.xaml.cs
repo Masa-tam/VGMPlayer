@@ -40,6 +40,7 @@ public partial class SettingsDialog : Window
         SelectByTag(ParseModeCombo, _settings.DefaultParseMode.ToString());
 
         LoudnessEnabledCheck.IsChecked = _settings.LoudnessEnabled;
+        SelectByTag(LoudnessModeCombo, _settings.LoudnessMode.ToString());
         TargetLufsBox.Text = _settings.TargetLufs.ToString("0.0", CultureInfo.InvariantCulture);
         MaxBoostBox.Text = _settings.MaxBoostDb.ToString("0.0", CultureInfo.InvariantCulture);
 
@@ -170,6 +171,7 @@ public partial class SettingsDialog : Window
         _settings.DefaultParseMode = Enum.Parse<VgmParseMode>(GetSelectedTag(ParseModeCombo, "Compat"));
 
         _settings.LoudnessEnabled = LoudnessEnabledCheck.IsChecked == true;
+        _settings.LoudnessMode = Enum.Parse<LoudnessNormalizationMode>(GetSelectedTag(LoudnessModeCombo, "Track"));
         _settings.TargetLufs = targetLufs;
         _settings.MaxBoostDb = maxBoost;
 

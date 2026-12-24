@@ -27,6 +27,12 @@ public enum PlaybackStatus
     Error = 3,
 }
 
+public enum LoudnessNormalizationMode
+{
+    Track = 0,
+    Playlist = 1,
+}
+
 public sealed record BankSettings
 {
     public string? OpnaRhythmPath { get; init; }

@@ -10,6 +10,7 @@ public sealed class AppSettings
     public int BufferLatencyMs { get; set; } = 100;
     public float MasterVolume { get; set; } = 0.85f;
     public bool LoudnessEnabled { get; set; } = true;
+    public LoudnessNormalizationMode LoudnessMode { get; set; } = LoudnessNormalizationMode.Track;
     public double TargetLufs { get; set; } = -18.0;
     public double MaxBoostDb { get; set; } = 12.0;
     public LoopModeSetting DefaultLoopMode { get; set; } = LoopModeSetting.Auto;
@@ -34,6 +35,7 @@ public sealed class AppSettings
         BufferLatencyMs = BufferLatencyMs,
         MasterVolume = MasterVolume,
         LoudnessEnabled = LoudnessEnabled,
+        LoudnessMode = LoudnessMode,
         TargetLufs = TargetLufs,
         MaxBoostDb = MaxBoostDb,
         DefaultLoopMode = DefaultLoopMode,

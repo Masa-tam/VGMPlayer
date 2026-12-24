@@ -904,7 +904,10 @@ public sealed class VgmDatabase : IDisposable
         }
     }
 
-    public static TrackPlaybackSettings ResolvePlaybackSettings(TrackRecord track, AppSettings app)
+    public static TrackPlaybackSettings ResolvePlaybackSettings(
+        TrackRecord track,
+        AppSettings app,
+        double? playlistMeasuredLufs = null)
     {
         var ov = track.Override;
 
@@ -949,7 +952,48 @@ public sealed class VgmDatabase : IDisposable
                 ? track.Analysis.IntegratedLufs
                 : null;
 
-        return draft with { MeasuredLufs = validMeasured };
+        double? effectiveMeasured = playlistMeasuredLufs.HasValue &&
+            double.IsFinite(playlistMeasuredLufs.Value) &&
+            playlistMeasuredLufs.Value > -70.0
+                ? playlistMeasuredLufs.Value
+                : validMeasured;
+
+        return draft with { MeasuredLufs = effectiveMeasured };
+    }
+
+    public static (double? PlaylistLufs, int AnalyzedCount, int TotalCount) ComputePlaylistLufsStats(
+        IEnumerable<TrackRecord> playlistTracks,
+        AppSettings app)
+    {
+        int totalCount = 0;
+        int analyzedCount = 0;
+        var items = new List<(double IntegratedLufs, ulong WeightTicks)>();
+
+        foreach (var track in playlistTracks)
+        {
+            totalCount++;
+            var resolved = ResolvePlaybackSettings(track, app);
+            if (!resolved.MeasuredLufs.HasValue)
+                continue;
+
+            analyzedCount++;
+            ulong weight = track.Analysis is not null && track.Analysis.MeasuredTicks > 0
+                ? track.Analysis.MeasuredTicks
+                : (track.Ticks > 0 ? track.Ticks : 1UL);
+            items.Add((resolved.MeasuredLufs.Value, weight));
+        }
+
+        double? playlistLufs = LoudnessMeter.ComputePlaylistLufs(items);
+        return (playlistLufs, analyzedCount, totalCount);
+    }
+
+    public double? GetPlaylistLufs(long playlistId, AppSettings app)
+        => GetPlaylistLufsStats(playlistId, app).PlaylistLufs;
+
+    public (double? PlaylistLufs, int AnalyzedCount, int TotalCount) GetPlaylistLufsStats(long playlistId, AppSettings app)
+    {
+        var tracks = SearchTracks(new TrackSearchQuery { PlaylistId = playlistId });
+        return ComputePlaylistLufsStats(tracks, app);
     }
 
     public static void MarkAnalysisFreshness(IEnumerable<TrackRecord> tracks, AppSettings app)

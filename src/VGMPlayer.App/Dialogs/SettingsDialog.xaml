@@ -91,6 +91,11 @@
                                 <TextBlock Text="ラウドネス正規化" FontWeight="SemiBold" Margin="0,4,0,6" />
                                 <CheckBox x:Name="LoudnessEnabledCheck" Content="ラウドネス正規化を有効にする" Margin="0,0,0,8"
                                           Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock Text="調整単位" Margin="0,0,0,4" Foreground="{DynamicResource TextMutedBrush}" />
+                                <ComboBox x:Name="LoudnessModeCombo" Margin="0,0,0,8">
+                                    <ComboBoxItem Content="曲単位（曲ごとに目標 LUFS へ揃える）" Tag="Track" />
+                                    <ComboBoxItem Content="プレイリスト単位（プレイリスト全体の音量を揃え曲間バランスを維持）" Tag="Playlist" />
+                                </ComboBox>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />

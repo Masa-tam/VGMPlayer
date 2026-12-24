@@ -35,6 +35,7 @@ public partial class MainWindow : Window
 
     private List<TrackRecord> _playQueue = [];
     private int _playQueueIndex = -1;
+    private long? _playQueuePlaylistId;
     private readonly ShuffleQueue _shuffleQueue = new();
     private readonly Random _rng = new();
 
@@ -192,10 +193,87 @@ public partial class MainWindow : Window
         _engine.SetEqConfiguration(_settings.ToEqConfiguration());
 
         LoudnessToggle.IsChecked = _settings.LoudnessEnabled;
+        UpdateLoudnessModeButton();
+        RefreshCurrentTrackLoudness();
         VolumeSlider.Value = _settings.MasterVolume;
         VolumeText.Text = $"{Math.Round(_settings.MasterVolume * 100)}%";
         UpdateRepeatModeButton();
         UpdateParseModeButton();
+    }
+
+    private double? ResolvePlaylistLufs(long? playlistId)
+    {
+        if (_settings.LoudnessMode != LoudnessNormalizationMode.Playlist || !playlistId.HasValue)
+            return null;
+        return _db.GetPlaylistLufs(playlistId.Value, _settings);
+    }
+
+    private void UpdateLoudnessModeButton()
+    {
+        bool isPlaylist = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist;
+        LoudnessModeBtn.Content = isPlaylist ? "PL単位" : "曲単位";
+        LoudnessModeBtn.ToolTip = isPlaylist
+            ? "ラウドネス調整単位: プレイリスト単位（クリックで曲単位へ切替）"
+            : "ラウドネス調整単位: 曲単位（クリックでプレイリスト単位へ切替）";
+    }
+
+    private void RefreshCurrentTrackLoudness()
+    {
+        var snap = _engine.GetSnapshot();
+        if (string.IsNullOrEmpty(snap.CurrentFilePath) || snap.Status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+            return;
+
+        var current = _db.GetTrackByPath(snap.CurrentFilePath);
+        if (current is null)
+            return;
+
+        double? playlistLufs = ResolvePlaylistLufs(_playQueuePlaylistId);
+        var eff = VgmDatabase.ResolvePlaybackSettings(current, _settings, playlistLufs);
+        _engine.UpdateCurrentTrackLoudness(current.Path, eff.TargetLufs, eff.MeasuredLufs);
+    }
+
+    private void UpdateViewHeaderText()
+    {
+        if (_activePlaylistId.HasValue)
+        {
+            var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
+            string name = pl is not null ? $"プレイリスト: {pl.Name}" : "プレイリスト";
+            var stats = _db.GetPlaylistLufsStats(_activePlaylistId.Value, _settings);
+            if (stats.PlaylistLufs.HasValue)
+            {
+                string countNote = stats.AnalyzedCount < stats.TotalCount
+                    ? $" ({stats.AnalyzedCount}/{stats.TotalCount} 解析済)"
+                    : string.Empty;
+                ViewHeaderText.Text = $"{name}  [PL LUFS: {stats.PlaylistLufs.Value:F1}{countNote}]";
+            }
+            else if (stats.TotalCount > 0)
+            {
+                ViewHeaderText.Text = $"{name}  [PL LUFS: 未解析]";
+            }
+            else
+            {
+                ViewHeaderText.Text = name;
+            }
+            RemoveFromPlaylistMenu.IsEnabled = true;
+        }
+        else
+        {
+            ViewHeaderText.Text = "すべての曲";
+            RemoveFromPlaylistMenu.IsEnabled = false;
+        }
+    }
+
+    private void ToggleLoudnessMode_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.LoudnessMode = _settings.LoudnessMode == LoudnessNormalizationMode.Track
+            ? LoudnessNormalizationMode.Playlist
+            : LoudnessNormalizationMode.Track;
+        _db.SaveSettings(_settings);
+        UpdateLoudnessModeButton();
+        RefreshCurrentTrackLoudness();
+        StatusMessageText.Text = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist
+            ? "ラウドネス調整単位を「プレイリスト単位」に切り替えました（すべての曲ビューでは曲単位で適用）。"
+            : "ラウドネス調整単位を「曲単位」に切り替えました。";
     }
 
     private void UpdateParseModeButton()
@@ -237,7 +315,10 @@ public partial class MainWindow : Window
             NowSubText.Text = string.Join(" — ", new[] { snap.Game, snap.Author }.Where(s => !string.IsNullOrWhiteSpace(s)));
             string fadeTag = snap.Fading ? " [フェードアウト中]" : string.Empty;
             string loopTag = snap.CompletedLoops > 0 ? $" [Loop {snap.CompletedLoops}]" : string.Empty;
-            NowGainInfoText.Text = $"LUFS補正: {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}";
+            string lufsScope = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist && _playQueuePlaylistId.HasValue
+                ? "PL"
+                : "曲";
+            NowGainInfoText.Text = $"LUFS補正({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}";
             _trayIcon?.UpdateTooltip($"VGMPlayer - {snap.Title}");
         }
 
@@ -403,6 +484,8 @@ public partial class MainWindow : Window
                     RefreshPlaylists();
                     if (_activePlaylistId == pl.Id)
                         RefreshTrackList();
+                    if (_playQueuePlaylistId == pl.Id)
+                        RefreshCurrentTrackLoudness();
                     StatusMessageText.Text = $"「{pl.Name}」に {ids.Count} 曲追加しました。";
                 }
             };
@@ -435,17 +518,7 @@ public partial class MainWindow : Window
             _visibleTracks.Add(r);
 
         TrackCountText.Text = $"{_visibleTracks.Count} 曲";
-        if (_activePlaylistId.HasValue)
-        {
-            var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
-            ViewHeaderText.Text = pl is not null ? $"プレイリスト: {pl.Name}" : "プレイリスト";
-            RemoveFromPlaylistMenu.IsEnabled = true;
-        }
-        else
-        {
-            ViewHeaderText.Text = "すべての曲";
-            RemoveFromPlaylistMenu.IsEnabled = false;
-        }
+        UpdateViewHeaderText();
 
         UpdateChipFilterButtonUi();
     }
@@ -522,6 +595,8 @@ public partial class MainWindow : Window
 
         // Ensure any newly imported tracks needing analysis are queued if settings changed mid-scan
         EnqueueTracksByIds(importedIds);
+        if (targetPlaylistId.HasValue && _playQueuePlaylistId == targetPlaylistId.Value)
+            RefreshCurrentTrackLoudness();
 
         StatusMessageText.Text = errors.Count == 0
             ? $"{importedIds.Count} 曲を登録しました。"
@@ -552,13 +627,10 @@ public partial class MainWindow : Window
         }
         TrackGrid.Items.Refresh();
 
-        var snap = _engine.GetSnapshot();
-        if (matching is not null && !string.IsNullOrEmpty(snap.CurrentFilePath) &&
-            string.Equals(snap.CurrentFilePath, matching.Path, StringComparison.OrdinalIgnoreCase))
-        {
-            var eff = VgmDatabase.ResolvePlaybackSettings(matching, _settings);
-            _engine.UpdateCurrentTrackLoudness(matching.Path, eff.TargetLufs, eff.MeasuredLufs);
-        }
+        if (_activePlaylistId.HasValue)
+            UpdateViewHeaderText();
+
+        RefreshCurrentTrackLoudness();
     }
 
     // ---------------- Playback ----------------
@@ -574,13 +646,14 @@ public partial class MainWindow : Window
         if (resetQueueFromVisible)
         {
             _playQueue = _visibleTracks.ToList();
+            _playQueuePlaylistId = _activePlaylistId;
             _playQueueIndex = _playQueue.FindIndex(t =>
                 track.PlaylistItemId.HasValue ? t.PlaylistItemId == track.PlaylistItemId : t.Id == track.Id);
             if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
                 _shuffleQueue.Reset(_playQueue.Count, _playQueueIndex, _rng);
         }
 
-        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, ResolvePlaylistLufs(_playQueuePlaylistId));
         _engine.Play(eff);
         _analyzer.EnqueueIfNeeded(track, _settings, priority: true);
         StatusMessageText.Text = $"再生中: {track.DisplayTitle}";
@@ -1016,6 +1089,11 @@ public partial class MainWindow : Window
         _db.DeletePlaylist(pl.Id);
         if (_activePlaylistId == pl.Id)
             _activePlaylistId = null;
+        if (_playQueuePlaylistId == pl.Id)
+        {
+            _playQueuePlaylistId = null;
+            RefreshCurrentTrackLoudness();
+        }
         RefreshPlaylists();
         RefreshTrackList();
     }
@@ -1124,6 +1202,7 @@ public partial class MainWindow : Window
 
         RefreshPlaylists();
         RefreshTrackList();
+        RefreshCurrentTrackLoudness();
     }
 
     private void DeleteFromLibrary_Click(object sender, RoutedEventArgs e)
@@ -1139,6 +1218,7 @@ public partial class MainWindow : Window
 
         RefreshPlaylists();
         RefreshTrackList();
+        RefreshCurrentTrackLoudness();
     }
 
     private void OpenTrackOverride_Click(object sender, RoutedEventArgs e)
@@ -1162,6 +1242,7 @@ public partial class MainWindow : Window
 
             RefreshTrackList();
             _analyzer.EnqueueIfNeeded(track, _settings);
+            RefreshCurrentTrackLoudness();
             StatusMessageText.Text = $"「{track.DisplayTitle}」の個別設定を更新しました。";
         }
     }
@@ -1180,11 +1261,15 @@ public partial class MainWindow : Window
     private void ExportWav_Click(object sender, RoutedEventArgs e)
     {
         TrackRecord? track = TrackGrid.SelectedItem as TrackRecord;
+        long? exportPlaylistId = _activePlaylistId;
         if (track is null)
         {
             var snap = _engine.GetSnapshot();
             if (!string.IsNullOrEmpty(snap.CurrentFilePath))
+            {
                 track = _db.GetTrackByPath(snap.CurrentFilePath);
+                exportPlaylistId = _playQueuePlaylistId;
+            }
         }
 
         if (track is null)
@@ -1193,7 +1278,51 @@ public partial class MainWindow : Window
             return;
         }
 
-        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings);
+        bool usePlaylistLufs = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist && exportPlaylistId.HasValue;
+        double? playlistLufs = null;
+        string loudnessSummary;
+        if (usePlaylistLufs)
+        {
+            var pl = _playlists.FirstOrDefault(p => p.Id == exportPlaylistId!.Value);
+            var stats = _db.GetPlaylistLufsStats(exportPlaylistId!.Value, _settings);
+            playlistLufs = stats.PlaylistLufs;
+            var effTmp = VgmDatabase.ResolvePlaybackSettings(track, _settings, playlistLufs);
+            if (!_settings.LoudnessEnabled)
+            {
+                loudnessSummary = "ラウドネス正規化: OFF";
+            }
+            else if (playlistLufs.HasValue)
+            {
+                double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
+                loudnessSummary = $"ラウドネス: プレイリスト単位「{pl?.Name ?? "?"}」 ({playlistLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)";
+            }
+            else
+            {
+                double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
+                loudnessSummary = effTmp.MeasuredLufs.HasValue
+                    ? $"ラウドネス: プレイリスト未解析のため曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)"
+                    : "ラウドネス: 未解析 (0.0 dB)";
+            }
+        }
+        else
+        {
+            var effTmp = VgmDatabase.ResolvePlaybackSettings(track, _settings);
+            if (!_settings.LoudnessEnabled)
+            {
+                loudnessSummary = "ラウドネス正規化: OFF";
+            }
+            else if (effTmp.MeasuredLufs.HasValue)
+            {
+                double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
+                loudnessSummary = $"ラウドネス: 曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)";
+            }
+            else
+            {
+                loudnessSummary = "ラウドネス: 曲単位（未解析 / 0.0 dB）";
+            }
+        }
+
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, playlistLufs);
         var chipCtrls = _engine.GetCurrentChipControls();
         var dlg = new WavExportDialog(
             track.DisplayTitle,
@@ -1202,7 +1331,8 @@ public partial class MainWindow : Window
             _settings.MaxBoostDb,
             _settings.ToEqConfiguration(),
             _isMuted ? 0f : _settings.MasterVolume,
-            chipCtrls)
+            chipCtrls,
+            loudnessSummary)
         {
             Owner = this
         };
@@ -1322,6 +1452,7 @@ public partial class MainWindow : Window
                 if (_settings.RepeatMode == PlaybackRepeatMode.Shuffle)
                 {
                     _playQueue = _visibleTracks.ToList();
+                    _playQueuePlaylistId = _activePlaylistId;
                     _shuffleQueue.Reset(_playQueue.Count, currentIndex: -1, _rng);
                     _playQueueIndex = _shuffleQueue.Order[0];
                     var first = _playQueue[_playQueueIndex];

@@ -26,7 +26,8 @@ public partial class WavExportDialog : Window
         double maxBoostDb,
         EqConfiguration eq,
         float masterVolume,
-        IReadOnlyDictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)>? chipControls)
+        IReadOnlyDictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)>? chipControls,
+        string? loudnessSummary = null)
     {
         InitializeComponent();
         _settings = settings;
@@ -52,12 +53,18 @@ public partial class WavExportDialog : Window
         }
         if (RateCombo.SelectedIndex < 0)
             RateCombo.SelectedIndex = 1;
+
+        LoudnessInfoText.Text = loudnessSummary ?? string.Empty;
+        LoudnessInfoText.Visibility = string.IsNullOrEmpty(loudnessSummary) ? Visibility.Collapsed : Visibility.Visible;
+        LoudnessInfoText.Opacity = ApplyDspCheck.IsChecked == true ? 1.0 : 0.5;
     }
 
     private void ApplyDspCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (ApplyChipControlsCheck is not null)
             ApplyChipControlsCheck.IsEnabled = ApplyDspCheck.IsChecked == true;
+        if (LoudnessInfoText is not null)
+            LoudnessInfoText.Opacity = ApplyDspCheck.IsChecked == true ? 1.0 : 0.5;
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)

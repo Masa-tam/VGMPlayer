@@ -204,6 +204,28 @@ public sealed class LoudnessMeter
         return Math.Min(delta, maxBoostDb);
     }
 
+    public static double? ComputePlaylistLufs(IEnumerable<(double IntegratedLufs, ulong WeightTicks)> analyzedTracks)
+    {
+        double weightedEnergySum = 0.0;
+        double totalWeight = 0.0;
+
+        foreach (var (lufs, weightTicks) in analyzedTracks)
+        {
+            if (!double.IsFinite(lufs) || lufs <= -70.0)
+                continue;
+
+            double energy = Math.Pow(10.0, (lufs + 0.691) / 10.0);
+            double weight = weightTicks > 0 ? weightTicks : 1.0;
+            weightedEnergySum += energy * weight;
+            totalWeight += weight;
+        }
+
+        if (totalWeight <= 0.0)
+            return null;
+
+        return EnergyToLufs(weightedEnergySum / totalWeight);
+    }
+
     private static void ComputeKWeightingCoefficients(double fs, out Biquad shelf, out Biquad highPass)
     {
         // ITU-R BS.1770-4 Stage 1: pre-filter high shelf

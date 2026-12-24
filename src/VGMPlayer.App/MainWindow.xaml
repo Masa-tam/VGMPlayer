@@ -294,8 +294,11 @@
 
                 <!-- Loudness & Volume -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton x:Name="LoudnessToggle" Content="LUFS" Width="48" FontSize="11" Margin="0,0,10,0"
+                    <ToggleButton x:Name="LoudnessToggle" Content="LUFS" Width="48" FontSize="11" Margin="0,0,4,0"
                                   ToolTip="ラウドネス正規化 ON/OFF" Checked="LoudnessToggle_Changed" Unchecked="LoudnessToggle_Changed" />
+                    <Button x:Name="LoudnessModeBtn" Content="曲単位" MinWidth="56" Padding="6,2" FontSize="11" Margin="0,0,10,0"
+                            Click="ToggleLoudnessMode_Click"
+                            ToolTip="ラウドネス調整単位を切替（曲単位 / プレイリスト単位）" />
                     <ToggleButton x:Name="MuteBtn" Content="🔊" Width="34" Margin="0,0,6,0"
                                   Checked="MuteBtn_Changed" Unchecked="MuteBtn_Changed" ToolTip="ミュート" />
                     <Slider x:Name="VolumeSlider" Width="105" Minimum="0" Maximum="1.5" Value="0.85" VerticalAlignment="Center"

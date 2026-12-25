@@ -1155,6 +1155,47 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void PlaybackEngine_110_ReportsOfficialVoicePitchAndYm2203ReadOnlyVoices()
+    {
+        // SN76489 ~440 Hz tone
+        string psgPath = Path.Combine(_tempDir, "pitch_psg.vgm");
+        File.WriteAllBytes(psgPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using (var mockAudio = new NullAudioOutput())
+        using (var engine = new PlaybackEngine(mockAudio))
+        {
+            engine.Play(new TrackPlaybackSettings { FilePath = psgPath });
+            Thread.Sleep(120);
+            var snap = engine.GetSnapshot();
+            Assert.Single(snap.Chips);
+            var v0 = snap.Chips[0].Voices![0];
+            Assert.True(v0.HasNote);
+            Assert.Equal("A", v0.NoteName);
+            Assert.Equal(4, v0.Octave);
+            Assert.Equal(69u, v0.MidiNote);
+            engine.Stop();
+        }
+
+        // YM2203 read-only 6 voices (FM 3 + SSG 3)
+        string opnPath = Path.Combine(_tempDir, "voices_opn.vgm");
+        File.WriteAllBytes(opnPath, BuildTestYm2203Vgm());
+        using (var mockAudio = new NullAudioOutput())
+        using (var engine = new PlaybackEngine(mockAudio))
+        {
+            engine.Play(new TrackPlaybackSettings { FilePath = opnPath });
+            Thread.Sleep(120);
+            var snap = engine.GetSnapshot();
+            Assert.Single(snap.Chips);
+            var chip = snap.Chips[0];
+            Assert.True(chip.SupportsVoices);
+            Assert.False(chip.CanVoiceSolo);
+            Assert.Equal(6, chip.Voices!.Count);
+            Assert.All(chip.Voices, v => Assert.False(v.CanMute));
+            engine.Stop();
+        }
+    }
+
+    [Fact]
     public void LoudnessMeter_ComputePlaylistLufs_UsesDurationWeightedEnergyAverage()
     {
         // Empty or silent-only -> null

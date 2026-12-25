@@ -193,6 +193,9 @@
                                             <ToggleButton x:Name="ChipWaveToggle" Content="波形" Padding="8,2" FontSize="11" Margin="0,0,4,0"
                                                           ToolTip="チップ別ミニオシロスコープの表示 ON/OFF"
                                                           Checked="ChipWaveToggle_Changed" Unchecked="ChipWaveToggle_Changed" />
+                                            <ToggleButton x:Name="ChipKeyboardToggle" Content="鍵盤" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                          ToolTip="リアルタイム鍵盤（発音ノート）表示 ON/OFF"
+                                                          Checked="ChipKeyboardToggle_Changed" Unchecked="ChipKeyboardToggle_Changed" />
                                             <Button x:Name="ChipTapPointBtn" Content="AFTER" Padding="8,2" FontSize="11" Margin="0,0,4,0"
                                                     ToolTip="メーター・波形の取得ポイントを切替（AFTER: 制御後 / BEFORE: 制御前）"
                                                     Click="ChipTapPoint_Click" />

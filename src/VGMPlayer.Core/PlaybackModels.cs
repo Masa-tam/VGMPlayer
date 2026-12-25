@@ -336,7 +336,24 @@ public sealed record ChipVoiceView(
     bool HasInstrument,
     uint Instrument,
     bool HasPan,
-    uint PanMask);
+    uint PanMask,
+    bool HasNote = false,
+    uint MidiNote = 0,
+    int Octave = 0,
+    string NoteName = "",
+    double Cents = 0.0,
+    bool IsPcmVoice = false,
+    double PcmSpeed = 0.0,
+    string? PcmCacheKey = null,
+    VgmSampleKey? PcmSampleKey = null,
+    ulong PcmRelStart = 0,
+    bool PcmHasLoop = false,
+    ulong PcmRelLoop = 0,
+    VgmPcmSource? PcmPitchSource = null,
+    bool IsPcmManualPitch = false,
+    double? PcmPeriodicity = null,
+    ulong SamplePosition = 0,
+    bool HasSamplePosition = false);
 
 public sealed record ChipTrackView(
     VgmChipKey Key,

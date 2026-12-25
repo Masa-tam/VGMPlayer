@@ -584,3 +584,118 @@ public sealed class ChipScopeMeterControl : SkiaBitmapControl
         canvas.DrawPath(path, paint);
     }
 }
+
+public readonly record struct KeyboardNoteState(int Midi, bool IsManualPcm, bool IsAutoPcm);
+
+public sealed class ChipKeyboardControl : SkiaBitmapControl
+{
+    private const int MinMidi = 24;  // C1
+    private const int MaxMidi = 108; // C8
+    private static readonly int[] WhiteOffsets = [0, 2, 4, 5, 7, 9, 11];
+    private static readonly bool[] IsBlackSemitone = [false, true, false, true, false, false, true, false, true, false, true, false];
+    private static readonly SKTypeface LabelTypeface = SKTypeface.FromFamilyName("Consolas") ?? SKTypeface.Default;
+
+    private List<KeyboardNoteState> _notes = [];
+    private string _lastSig = string.Empty;
+    private bool _isDark = true;
+
+    public void Update(IReadOnlyList<KeyboardNoteState> activeNotes, bool isDark)
+    {
+        var sigBuilder = new System.Text.StringBuilder();
+        sigBuilder.Append(isDark ? 'D' : 'L');
+        for (int i = 0; i < activeNotes.Count; i++)
+        {
+            var n = activeNotes[i];
+            sigBuilder.Append(',').Append(n.Midi).Append(n.IsManualPcm ? 'M' : n.IsAutoPcm ? 'A' : 'S');
+        }
+        string sig = sigBuilder.ToString();
+        if (sig == _lastSig)
+            return;
+
+        _lastSig = sig;
+        _isDark = isDark;
+        _notes = activeNotes.Count > 0 ? activeNotes.ToList() : [];
+        InvalidateVisual();
+    }
+
+    protected override void Draw(SKCanvas canvas, float width, float height)
+    {
+        var bg = _isDark ? new SKColor(0x10, 0x13, 0x19) : new SKColor(0xE2, 0xE8, 0xF0);
+        var whiteKey = _isDark ? new SKColor(0xDC, 0xE2, 0xEC) : new SKColor(0xFF, 0xFF, 0xFF);
+        var whiteBorder = _isDark ? new SKColor(0x28, 0x2F, 0x3C) : new SKColor(0x94, 0xA3, 0xB8);
+        var blackKey = _isDark ? new SKColor(0x1E, 0x24, 0x30) : new SKColor(0x1E, 0x29, 0x3B);
+        var synthActive = new SKColor(0x38, 0xBD, 0xF8);
+        var autoPcmActive = new SKColor(0xF5, 0x9E, 0x0B);
+        var manualPcmActive = new SKColor(0xEC, 0x48, 0x99);
+        var labelColor = _isDark ? new SKColor(0x47, 0x55, 0x69) : new SKColor(0x64, 0x74, 0x8B);
+
+        canvas.Clear(bg);
+
+        // Count white keys (C1..C8 inclusive = 50 white keys)
+        const int totalWhite = 50;
+        float whiteW = width / totalWhite;
+        float blackW = whiteW * 0.62f;
+        float blackH = height * 0.60f;
+
+        var noteMap = new Dictionary<int, KeyboardNoteState>(_notes.Count);
+        foreach (var n in _notes)
+        {
+            if (n.Midi is < MinMidi or > MaxMidi)
+                continue;
+            if (!noteMap.TryGetValue(n.Midi, out var existing) || n.IsManualPcm || (n.IsAutoPcm && !existing.IsManualPcm))
+                noteMap[n.Midi] = n;
+        }
+
+        using var whitePaint = new SKPaint { IsAntialias = false };
+        using var borderPaint = new SKPaint { Color = whiteBorder, IsStroke = true, StrokeWidth = 0.7f };
+        using var font = new SKFont(LabelTypeface, 7.5f);
+        using var textPaint = new SKPaint { Color = labelColor, IsAntialias = true };
+
+        // Draw white keys
+        int wIdx = 0;
+        for (int midi = MinMidi; midi <= MaxMidi; midi++)
+        {
+            int semi = midi % 12;
+            if (IsBlackSemitone[semi])
+                continue;
+
+            float x = wIdx * whiteW;
+            var rect = new SKRect(x, 0, x + whiteW, height);
+            whitePaint.Color = noteMap.TryGetValue(midi, out var st)
+                ? (st.IsManualPcm ? manualPcmActive : st.IsAutoPcm ? autoPcmActive : synthActive)
+                : whiteKey;
+
+            canvas.DrawRect(rect, whitePaint);
+            canvas.DrawRect(rect, borderPaint);
+
+            if (semi == 0 && midi is >= 36 and <= 96 && whiteW >= 7f)
+            {
+                int octave = (midi / 12) - 1;
+                canvas.DrawText($"C{octave}", x + 1.5f, height - 2.5f, SKTextAlign.Left, font, textPaint);
+            }
+            wIdx++;
+        }
+
+        // Draw black keys
+        using var blackPaint = new SKPaint { IsAntialias = false };
+        wIdx = 0;
+        for (int midi = MinMidi; midi <= MaxMidi; midi++)
+        {
+            int semi = midi % 12;
+            if (!IsBlackSemitone[semi])
+            {
+                wIdx++;
+                continue;
+            }
+
+            float x = wIdx * whiteW - blackW * 0.5f;
+            var rect = new SKRect(x, 0, x + blackW, blackH);
+            blackPaint.Color = noteMap.TryGetValue(midi, out var st)
+                ? (st.IsManualPcm ? manualPcmActive : st.IsAutoPcm ? autoPcmActive : synthActive)
+                : blackKey;
+
+            canvas.DrawRect(rect, blackPaint);
+            canvas.DrawRect(rect, borderPaint);
+        }
+    }
+}

@@ -7,8 +7,10 @@ public sealed class PlaybackEngine : IDisposable
 {
     private const int RenderChunkFrames = 512;
     public const int ChipWaveformLength = 256;
+    private const ulong MaxPcmCopySamples = 4 * 1024 * 1024;
 
     private readonly IAudioOutput _audioOutput;
+    private readonly PcmPitchService? _pcmPitchService;
     private readonly PcmRingBuffer _ringBuffer = new(32768);
     private readonly ConcurrentQueue<Action> _commands = new();
     private readonly AutoResetEvent _signal = new(false);
@@ -62,6 +64,11 @@ public sealed class PlaybackEngine : IDisposable
         public required VgmVoiceCaps Capabilities { get; init; }
         public bool Mute { get; set; }
         public bool Solo { get; set; }
+        public bool CheckedPcmSupport { get; set; }
+        public bool SupportsPcm { get; set; }
+        public ulong LastTrigger { get; set; }
+        public ulong LastMaterial { get; set; }
+        public VgmSampleKey? CachedSampleKey { get; set; }
     }
 
     private sealed class ChipTrackState
@@ -95,9 +102,10 @@ public sealed class PlaybackEngine : IDisposable
         public List<ChipVoiceTrackState> Voices { get; set; } = [];
     }
 
-    public PlaybackEngine(IAudioOutput audioOutput)
+    public PlaybackEngine(IAudioOutput audioOutput, PcmPitchService? pcmPitchService = null)
     {
         _audioOutput = audioOutput;
+        _pcmPitchService = pcmPitchService;
         _snapshot = CreateEmptySnapshot();
         _renderThread = new Thread(RenderLoop)
         {
@@ -927,13 +935,117 @@ public sealed class PlaybackEngine : IDisposable
                     bool canState = v.Capabilities.HasFlag(VgmVoiceCaps.State);
                     bool hasState = false;
                     VgmVoiceState vs = new(VgmVoiceValidFields.None, 0, 0, v.Kind, false, false, 0, 0, 0, 0, 0);
-                    if (canState && _player is not null && _player.TryGetVoiceState(t.Key, v.Id, out var fetched))
+                    VgmPitchInfo? officialPitch = null;
+                    if (canState && _player is not null && _player.TryGetVoiceStateWithPitch(t.Key, v.Id, 440.0, out var fetched, out var fetchedPitch))
                     {
                         hasState = true;
                         vs = fetched;
+                        officialPitch = fetchedPitch;
                     }
 
                     var vf = vs.ValidFields;
+                    bool hasFreq = vf.HasFlag(VgmVoiceValidFields.Frequency);
+                    double freqHz = vs.FrequencyHz;
+                    bool hasNote = officialPitch is not null;
+                    uint midiNote = officialPitch?.Midi ?? 0;
+                    int octave = officialPitch?.Octave ?? 0;
+                    string noteName = officialPitch?.Name ?? string.Empty;
+                    double cents = officialPitch?.Cents ?? 0.0;
+
+                    bool isPcmVoice = false;
+                    double pcmSpeed = 0.0;
+                    string? pcmCacheKey = null;
+                    VgmSampleKey? pcmSampleKey = null;
+                    ulong pcmRelStart = 0;
+                    bool pcmHasLoop = false;
+                    ulong pcmRelLoop = 0;
+                    VgmPcmSource? pcmPitchSource = null;
+                    bool isPcmManualPitch = false;
+                    double? pcmPeriodicity = null;
+
+                    if (_player is not null && (v.SupportsPcm || !v.CheckedPcmSupport))
+                    {
+                        bool ok = _player.TryGetPcmState(t.Key, v.Id, out var ticket);
+                        if (!v.CheckedPcmSupport)
+                        {
+                            v.CheckedPcmSupport = true;
+                            v.SupportsPcm = ok;
+                        }
+                        if (ok)
+                        {
+                            isPcmVoice = true;
+                            var pf = (VgmPcmValidFields)ticket.State.ValidFields;
+                            if (pf.HasFlag(VgmPcmValidFields.Speed) && double.IsFinite(ticket.State.Speed))
+                                pcmSpeed = ticket.State.Speed;
+
+                            if (pf.HasFlag(VgmPcmValidFields.Complete) && ticket.State.Length > 0)
+                            {
+                                bool keyChanged = (v.CachedSampleKey is null && v.LastTrigger == 0 && v.LastMaterial == 0)
+                                    || v.LastTrigger != ticket.State.Trigger
+                                    || v.LastMaterial != ticket.State.Material;
+                                if (keyChanged || v.CachedSampleKey is null)
+                                {
+                                    if (_player.TryIdentifyPcm(ticket, out var sk))
+                                    {
+                                        v.CachedSampleKey = sk;
+                                        v.LastTrigger = ticket.State.Trigger;
+                                        v.LastMaterial = ticket.State.Material;
+                                    }
+                                    else
+                                    {
+                                        v.CachedSampleKey = null;
+                                    }
+                                }
+
+                                if (v.CachedSampleKey is { } sampleKey)
+                                {
+                                    pcmSampleKey = sampleKey;
+                                    pcmRelStart = ticket.State.Start >= ticket.State.Origin ? ticket.State.Start - ticket.State.Origin : 0;
+                                    pcmHasLoop = pf.HasFlag(VgmPcmValidFields.Loop);
+                                    pcmRelLoop = pcmHasLoop && ticket.State.Loop >= ticket.State.Origin ? ticket.State.Loop - ticket.State.Origin : 0;
+
+                                    if (_pcmPitchService is not null)
+                                    {
+                                        bool resolvedOk = _pcmPitchService.TryResolveCached(
+                                            sampleKey,
+                                            ticket.State,
+                                            440.0,
+                                            out var pcmPitch,
+                                            out isPcmManualPitch,
+                                            out pcmPeriodicity,
+                                            out bool hasEntry,
+                                            out var cKey);
+                                        pcmCacheKey = cKey;
+
+                                        if (resolvedOk)
+                                        {
+                                            pcmPitchSource = pcmPitch.Source;
+                                            if (pcmPitch.HasFrequency)
+                                            {
+                                                hasFreq = true;
+                                                freqHz = pcmPitch.FrequencyHz;
+                                            }
+                                            if (pcmPitch.HasNote && pcmPitch.Note is not null)
+                                            {
+                                                hasNote = true;
+                                                midiNote = pcmPitch.Note.Midi;
+                                                octave = pcmPitch.Note.Octave;
+                                                noteName = pcmPitch.Note.Name;
+                                                cents = pcmPitch.Note.Cents;
+                                            }
+                                        }
+                                        else if (!hasEntry && ticket.State.Length <= MaxPcmCopySamples)
+                                        {
+                                            var buf = new short[(int)ticket.State.Length];
+                                            if (_player.TryCopyPcmSamples(ticket, 0, buf, out _))
+                                                _pcmPitchService.EnqueueAnalysis(cKey, sampleKey, ticket.State, buf);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     voiceViews.Add(new ChipVoiceView(
                         v.Id,
                         v.Name,
@@ -946,14 +1058,31 @@ public sealed class PlaybackEngine : IDisposable
                         vs.Active,
                         vf.HasFlag(VgmVoiceValidFields.KeyOn),
                         vs.KeyOn,
-                        vf.HasFlag(VgmVoiceValidFields.Frequency),
-                        vs.FrequencyHz,
+                        hasFreq,
+                        freqHz,
                         vf.HasFlag(VgmVoiceValidFields.Level),
                         vs.Level,
                         vf.HasFlag(VgmVoiceValidFields.Instrument),
                         vs.Instrument,
                         vf.HasFlag(VgmVoiceValidFields.Pan),
-                        vs.PanMask));
+                        vs.PanMask,
+                        hasNote,
+                        midiNote,
+                        octave,
+                        noteName,
+                        cents,
+                        isPcmVoice,
+                        pcmSpeed,
+                        pcmCacheKey,
+                        pcmSampleKey,
+                        pcmRelStart,
+                        pcmHasLoop,
+                        pcmRelLoop,
+                        pcmPitchSource,
+                        isPcmManualPitch,
+                        pcmPeriodicity,
+                        vs.SamplePosition,
+                        vf.HasFlag(VgmVoiceValidFields.Position)));
                 }
             }
 

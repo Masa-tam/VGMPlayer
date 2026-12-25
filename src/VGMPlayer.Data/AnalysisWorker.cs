@@ -13,6 +13,7 @@ public sealed class AnalysisWorker : IDisposable
     private readonly ConcurrentQueue<QueueItem> _queue = new();
     private readonly ConcurrentDictionary<long, string> _enqueuedHashes = new();
     private readonly ConcurrentDictionary<long, string> _completedHashes = new();
+    private readonly ConcurrentDictionary<long, string> _desiredHashes = new();
     private readonly AutoResetEvent _signal = new(false);
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _workerThread;
@@ -41,6 +42,7 @@ public sealed class AnalysisWorker : IDisposable
     {
         _completedHashes.TryRemove(trackId, out _);
         _enqueuedHashes.TryRemove(trackId, out _);
+        _desiredHashes.TryRemove(trackId, out _);
     }
 
     public bool Enqueue(long trackId, TrackPlaybackSettings settings, bool priority = false, bool force = false)
@@ -49,6 +51,7 @@ public sealed class AnalysisWorker : IDisposable
             return false;
 
         string hash = settings.ComputeAnalysisConfigHash();
+        _desiredHashes[trackId] = hash;
         if (force)
             _completedHashes.TryRemove(trackId, out _);
         else if (_completedHashes.TryGetValue(trackId, out string? doneHash) &&
@@ -84,10 +87,19 @@ public sealed class AnalysisWorker : IDisposable
 
         var settings = VgmDatabase.ResolvePlaybackSettings(track, appSettings);
         string desiredHash = settings.ComputeAnalysisConfigHash();
-        if (track.Analysis is not null && string.Equals(track.Analysis.ConfigHash, desiredHash, StringComparison.Ordinal))
+        _desiredHashes[track.Id] = desiredHash;
+
+        if (VgmDatabase.IsAnalysisValid(track, appSettings, desiredHash))
             return false;
 
-        return Enqueue(track.Id, settings, priority);
+        // DB cache is missing, stale, or corrupt — do not let stale in-memory completion block re-analysis.
+        if (!priority &&
+            _enqueuedHashes.TryGetValue(track.Id, out string? queuedHash) &&
+            string.Equals(queuedHash, desiredHash, StringComparison.Ordinal))
+            return false;
+
+        _completedHashes.TryRemove(track.Id, out _);
+        return Enqueue(track.Id, settings, priority, force: false);
     }
 
     private void RunLoop()
@@ -104,12 +116,22 @@ public sealed class AnalysisWorker : IDisposable
             try
             {
                 if (!item.Force &&
+                    _desiredHashes.TryGetValue(item.TrackId, out string? latestBefore) &&
+                    !string.Equals(latestBefore, item.ConfigHash, StringComparison.Ordinal))
+                    continue;
+
+                if (!item.Force &&
                     _completedHashes.TryGetValue(item.TrackId, out string? doneHash) &&
                     string.Equals(doneHash, item.ConfigHash, StringComparison.Ordinal))
                     continue;
 
                 Volatile.Write(ref _activeCount, 1);
                 var result = LoudnessAnalyzer.AnalyzeFile(item.Settings, token);
+                if (!item.Force &&
+                    _desiredHashes.TryGetValue(item.TrackId, out string? latestAfter) &&
+                    !string.Equals(latestAfter, item.ConfigHash, StringComparison.Ordinal))
+                    continue;
+
                 double integratedLufs = double.IsFinite(result.IntegratedLufs) ? result.IntegratedLufs : -99.0;
                 double truePeakDb = double.IsFinite(result.TruePeakDb) ? result.TruePeakDb : -180.0;
                 double samplePeakDb = double.IsFinite(result.SamplePeakDb) ? result.SamplePeakDb : -180.0;

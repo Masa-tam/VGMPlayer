@@ -874,6 +874,169 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void AnalysisWorker_ReanalyzesInvalidCorruptOrStaleCache_EvenWithinSameSession()
+    {
+        string vgmPath = Path.Combine(_tempDir, "repair.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "repair.db"));
+        var settings = new AppSettings();
+        long id = db.UpsertTrack(LibraryScanner.ScanFile(vgmPath, settings.DefaultParseMode));
+
+        using var worker = new AnalysisWorker(db);
+        int completedCount = 0;
+        var waitFor = new ManualResetEventSlim(false);
+        int targetCount = 1;
+        worker.AnalysisCompleted += _ =>
+        {
+            if (Interlocked.Increment(ref completedCount) >= targetCount)
+                waitFor.Set();
+        };
+
+        // 1. Initial valid analysis populates _completedHashes
+        Assert.True(worker.EnqueueIfNeeded(db.GetTrackById(id)!, settings));
+        Assert.True(waitFor.Wait(TimeSpan.FromSeconds(5)));
+        var validTrack = db.GetTrackById(id)!;
+        string validHash = validTrack.Analysis!.ConfigHash;
+        Assert.True(VgmDatabase.IsAnalysisValid(validTrack, settings));
+        Assert.False(worker.EnqueueIfNeeded(validTrack, settings));
+
+        // 2. Stale hash in DB must re-analyze even in the same session (_completedHashes already has validHash)
+        db.SaveAnalysis(validTrack.Analysis with { ConfigHash = "stale-hash" });
+        var staleTrack = db.GetTrackById(id)!;
+        Assert.False(VgmDatabase.IsAnalysisValid(staleTrack, settings));
+        targetCount = 2;
+        waitFor.Reset();
+        Assert.True(worker.EnqueueIfNeeded(staleTrack, settings));
+        Assert.True(waitFor.Wait(TimeSpan.FromSeconds(5)));
+        Assert.True(VgmDatabase.IsAnalysisValid(db.GetTrackById(id)!, settings));
+
+        // 3. Matching hash with MeasuredTicks == 0 must be detected as invalid and repaired
+        var zeroTickRec = db.GetTrackById(id)!.Analysis! with { ConfigHash = validHash, MeasuredTicks = 0 };
+        db.SaveAnalysis(zeroTickRec);
+        var zeroTickTrack = db.GetTrackById(id)!;
+        Assert.False(VgmDatabase.IsAnalysisValid(zeroTickTrack, settings));
+        targetCount = 3;
+        waitFor.Reset();
+        Assert.True(worker.EnqueueIfNeeded(zeroTickTrack, settings));
+        Assert.True(waitFor.Wait(TimeSpan.FromSeconds(5)));
+        Assert.True(db.GetTrackById(id)!.Analysis!.MeasuredTicks > 0);
+
+        // 4. Matching hash with non-finite / out-of-range LUFS must be detected as invalid and repaired
+        var corruptInMem = db.GetTrackById(id)!;
+        corruptInMem.Analysis = corruptInMem.Analysis! with { IntegratedLufs = double.NaN };
+        Assert.False(VgmDatabase.IsAnalysisValid(corruptInMem, settings));
+
+        db.SaveAnalysis(db.GetTrackById(id)!.Analysis! with { IntegratedLufs = -999.0 });
+        var outOfRangeTrack = db.GetTrackById(id)!;
+        Assert.False(VgmDatabase.IsAnalysisValid(outOfRangeTrack, settings));
+        targetCount = 4;
+        waitFor.Reset();
+        Assert.True(worker.EnqueueIfNeeded(outOfRangeTrack, settings));
+        Assert.True(waitFor.Wait(TimeSpan.FromSeconds(5)));
+        Assert.True(VgmDatabase.IsAnalysisValid(db.GetTrackById(id)!, settings));
+    }
+
+    [Fact]
+    public void AnalysisWorker_DiscardsOutdatedQueuedWork_WhenSettingsRevert()
+    {
+        string vgmPath = Path.Combine(_tempDir, "revert.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "revert.db"));
+        var compat = new AppSettings { DefaultParseMode = VgmParseMode.Compat };
+        var strict = new AppSettings { DefaultParseMode = VgmParseMode.Strict };
+        long id = db.UpsertTrack(LibraryScanner.ScanFile(vgmPath, compat.DefaultParseMode));
+
+        using var worker = new AnalysisWorker(db);
+        var firstDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += _ => firstDone.Set();
+
+        Assert.True(worker.EnqueueIfNeeded(db.GetTrackById(id)!, compat));
+        Assert.True(firstDone.Wait(TimeSpan.FromSeconds(5)));
+        string compatHash = db.GetTrackById(id)!.Analysis!.ConfigHash;
+
+        // Flip to Strict then immediately revert to Compat
+        var tr = db.GetTrackById(id)!;
+        Assert.True(worker.EnqueueIfNeeded(tr, strict));
+        Assert.False(worker.EnqueueIfNeeded(tr, compat));
+
+        Thread.Sleep(250);
+        Assert.Equal(compatHash, db.GetTrackById(id)!.Analysis!.ConfigHash);
+        Assert.True(VgmDatabase.IsAnalysisValid(db.GetTrackById(id)!, compat));
+    }
+
+    [Fact]
+    public void AnalysisWorker_ResumesRemainingStaleTracks_AfterMidUpdateShutdown()
+    {
+        string dbPath = Path.Combine(_tempDir, "resume.db");
+        var paths = new string[4];
+        var ids = new long[4];
+        var settings = new AppSettings();
+
+        using (var db1 = new VgmDatabase(dbPath))
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                paths[i] = Path.Combine(_tempDir, $"resume_{i}.vgm");
+                File.WriteAllBytes(paths[i], BuildTestLoopedVgm(loopBase: 0, loopModifier: (byte)(i == 0 ? 0 : 0x20)));
+                ids[i] = db1.UpsertTrack(LibraryScanner.ScanFile(paths[i], settings.DefaultParseMode));
+                // Seed stale cache simulating pre-upgrade / inconsistent entries
+                db1.SaveAnalysis(new TrackAnalysisRecord(ids[i], "old-stale-hash", -15.0, -1.0, -2.0, 44100, DateTime.UtcNow.ToString("O")));
+            }
+
+            // Simulate only first 2 tracks finishing before app exits
+            using var worker1 = new AnalysisWorker(db1);
+            int done1 = 0;
+            var twoDone = new ManualResetEventSlim(false);
+            worker1.AnalysisCompleted += _ =>
+            {
+                if (Interlocked.Increment(ref done1) == 2)
+                    twoDone.Set();
+            };
+            Assert.True(worker1.EnqueueIfNeeded(db1.GetTrackById(ids[0])!, settings));
+            Assert.True(worker1.EnqueueIfNeeded(db1.GetTrackById(ids[1])!, settings));
+            Assert.True(twoDone.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(worker1.Shutdown(TimeSpan.FromSeconds(2)));
+        }
+
+        // Simulate restarting app: only the remaining 2 stale tracks should be enqueued and repaired
+        using (var db2 = new VgmDatabase(dbPath))
+        using (var worker2 = new AnalysisWorker(db2))
+        {
+            int done2 = 0;
+            var remainingDone = new ManualResetEventSlim(false);
+            worker2.AnalysisCompleted += _ =>
+            {
+                if (Interlocked.Increment(ref done2) == 2)
+                    remainingDone.Set();
+            };
+
+            int queued = 0;
+            foreach (var tr in db2.SearchTracks(new TrackSearchQuery()))
+            {
+                if (worker2.EnqueueIfNeeded(tr, settings))
+                    queued++;
+            }
+            Assert.Equal(2, queued);
+            Assert.True(remainingDone.Wait(TimeSpan.FromSeconds(5)));
+
+            foreach (long id in ids)
+                Assert.True(VgmDatabase.IsAnalysisValid(db2.GetTrackById(id)!, settings));
+
+            // Also verify canceled RefreshLibrary can be cleanly re-run to completion
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                LibraryScanner.RefreshLibrary(db2, settings, cancellationToken: cts.Token));
+
+            var fullRefresh = LibraryScanner.RefreshLibrary(db2, settings);
+            Assert.Equal(4, fullRefresh.CheckedCount);
+            Assert.Equal(0, fullRefresh.ErrorCount);
+        }
+    }
+
+    [Fact]
     public void LoudnessMeter_ComputePlaylistLufs_UsesDurationWeightedEnergyAverage()
     {
         // Empty or silent-only -> null

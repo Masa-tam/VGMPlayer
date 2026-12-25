@@ -1040,11 +1040,9 @@ public sealed class VgmDatabase : IDisposable
         };
 
         string currentHash = draft.ComputeAnalysisConfigHash();
-        double? validMeasured = track.Analysis is not null &&
-            string.Equals(track.Analysis.ConfigHash, currentHash, StringComparison.Ordinal) &&
-            track.Analysis.IntegratedLufs > -70.0
-                ? track.Analysis.IntegratedLufs
-                : null;
+        double? validMeasured = IsAnalysisValid(track, app, currentHash) && track.Analysis!.IntegratedLufs > -70.0
+            ? track.Analysis.IntegratedLufs
+            : null;
 
         double? effectiveMeasured = playlistMeasuredLufs.HasValue &&
             double.IsFinite(playlistMeasuredLufs.Value) &&
@@ -1090,6 +1088,30 @@ public sealed class VgmDatabase : IDisposable
         return ComputePlaylistLufsStats(tracks, app);
     }
 
+    public static bool IsAnalysisValid(TrackRecord track, AppSettings app, string? expectedConfigHash = null)
+    {
+        var analysis = track.Analysis;
+        if (analysis is null)
+            return false;
+
+        string desiredHash = expectedConfigHash ?? ResolvePlaybackSettings(track, app).ComputeAnalysisConfigHash();
+        if (!string.Equals(analysis.ConfigHash, desiredHash, StringComparison.Ordinal))
+            return false;
+
+        if (!double.IsFinite(analysis.IntegratedLufs) ||
+            analysis.IntegratedLufs < -120.0 ||
+            analysis.IntegratedLufs > 60.0)
+            return false;
+
+        if (!double.IsFinite(analysis.TruePeakDb) || !double.IsFinite(analysis.SamplePeakDb))
+            return false;
+
+        if (track.Ticks > 0 && analysis.MeasuredTicks == 0)
+            return false;
+
+        return true;
+    }
+
     public static void MarkAnalysisFreshness(IEnumerable<TrackRecord> tracks, AppSettings app)
     {
         foreach (var track in tracks)
@@ -1099,11 +1121,7 @@ public sealed class VgmDatabase : IDisposable
                 track.AnalysisStale = false;
                 continue;
             }
-            var settings = ResolvePlaybackSettings(track, app);
-            track.AnalysisStale = !string.Equals(
-                track.Analysis.ConfigHash,
-                settings.ComputeAnalysisConfigHash(),
-                StringComparison.Ordinal);
+            track.AnalysisStale = !IsAnalysisValid(track, app);
         }
     }
 

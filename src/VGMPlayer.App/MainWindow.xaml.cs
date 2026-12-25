@@ -53,6 +53,9 @@ public partial class MainWindow : Window
     private bool _isClosing;
     private bool _isRefreshingLibrary;
     private bool _isDark = true;
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private readonly HashSet<long> _analysisFailedIds = [];
+    private string? _lastAnalysisError;
 
     private Point _dragStartPoint;
     private TrackRecord? _draggedTrack;
@@ -107,7 +110,11 @@ public partial class MainWindow : Window
         _analyzer = new AnalysisWorker(_db);
         _analyzer.AnalysisCompleted += rec => Dispatcher.BeginInvoke(() => OnAnalysisCompleted(rec));
         _analyzer.AnalysisFailed += (tid, msg) => Dispatcher.BeginInvoke(() =>
-            StatusMessageText.Text = $"LUFS 解析失敗 (ID {tid}): {msg}");
+        {
+            _analysisFailedIds.Add(tid);
+            _lastAnalysisError = msg;
+            StatusMessageText.Text = $"LUFS 解析失敗 (ID {tid}): {msg}";
+        });
 
         TrackGrid.ItemsSource = _visibleTracks;
         PlaylistList.ItemsSource = _playlists;
@@ -181,6 +188,7 @@ public partial class MainWindow : Window
         }
 
         _isClosing = true;
+        _shutdownCts.Cancel();
         _uiTimer.Stop();
         try { _db.SaveSettings(_settings); } catch { }
         try { _mediaKeys?.Dispose(); } catch { }
@@ -190,6 +198,7 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         _isClosing = true;
+        _shutdownCts.Cancel();
         bool cleanExit = true;
         try
         {
@@ -199,6 +208,7 @@ public partial class MainWindow : Window
             try { cleanExit &= _engine.Shutdown(TimeSpan.FromSeconds(2)); } catch { cleanExit = false; }
             try { cleanExit &= _analyzer.Shutdown(TimeSpan.FromSeconds(1.5)); } catch { cleanExit = false; }
             try { _db.Dispose(); } catch { }
+            try { _shutdownCts.Dispose(); } catch { }
         }
         finally
         {
@@ -326,6 +336,8 @@ public partial class MainWindow : Window
         _db.SaveSettings(_settings);
         UpdateParseModeButton();
         RefreshTrackList();
+        _analysisFailedIds.Clear();
+        _lastAnalysisError = null;
         int queued = EnqueueAllTracksNeedingAnalysis();
         StatusMessageText.Text = queued > 0
             ? $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（{queued} 曲の LUFS を再解析中）。"
@@ -387,9 +399,25 @@ public partial class MainWindow : Window
         EqEffectivePreampText.Text = $"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB";
 
         int pending = _analyzer.PendingCount;
-        AnalysisStatusText.Text = pending > 0
-            ? (_analyzer.IsAnalyzing ? $"LUFS 解析中 (残り {pending} 曲)" : $"LUFS 解析待機: {pending} 曲")
-            : string.Empty;
+        int failed = _analysisFailedIds.Count;
+        if (pending > 0)
+        {
+            string failSuffix = failed > 0 ? $" / 失敗 {failed}" : string.Empty;
+            AnalysisStatusText.Text = _analyzer.IsAnalyzing
+                ? $"LUFS 解析中 (残り {pending} 曲{failSuffix})"
+                : $"LUFS 解析待機: {pending} 曲{failSuffix}";
+            AnalysisStatusText.ToolTip = failed > 0 ? _lastAnalysisError : null;
+        }
+        else if (failed > 0)
+        {
+            AnalysisStatusText.Text = $"LUFS 解析失敗: {failed} 曲";
+            AnalysisStatusText.ToolTip = _lastAnalysisError;
+        }
+        else
+        {
+            AnalysisStatusText.Text = string.Empty;
+            AnalysisStatusText.ToolTip = null;
+        }
     }
 
     private void UpdateChipMixer(VisualizerSnapshot snap)
@@ -1073,18 +1101,16 @@ public partial class MainWindow : Window
     {
         if (_isClosing)
             return;
-        TrackRecord? matching = null;
+        _analysisFailedIds.Remove(rec.TrackId);
         foreach (var tr in _visibleTracks.Where(t => t.Id == rec.TrackId))
         {
             tr.Analysis = rec;
-            tr.AnalysisStale = false;
-            matching ??= tr;
+            tr.AnalysisStale = !VgmDatabase.IsAnalysisValid(tr, _settings);
         }
         foreach (var tr in _playQueue.Where(t => t.Id == rec.TrackId))
         {
             tr.Analysis = rec;
-            tr.AnalysisStale = false;
-            matching ??= tr;
+            tr.AnalysisStale = !VgmDatabase.IsAnalysisValid(tr, _settings);
         }
         TrackGrid.Items.Refresh();
 
@@ -1457,8 +1483,11 @@ public partial class MainWindow : Window
 
         _isRefreshingLibrary = true;
         RefreshLibraryBtn.IsEnabled = false;
+        _analysisFailedIds.Clear();
+        _lastAnalysisError = null;
         StatusMessageText.Text = "ライブラリを更新中...";
         var settingsSnapshot = _settings.Clone();
+        var cancelToken = _shutdownCts.Token;
         int queuedAnalysis = 0;
         var progress = new Progress<(int Done, int Total, string File)>(p =>
             StatusMessageText.Text = $"ライブラリ検査中 ({p.Done}/{p.Total}): {p.File}");
@@ -1469,6 +1498,7 @@ public partial class MainWindow : Window
                 _db,
                 settingsSnapshot,
                 progress,
+                cancelToken,
                 onTrackNeedsAnalysis: (id, invalidate) =>
                 {
                     if (invalidate)
@@ -1477,6 +1507,9 @@ public partial class MainWindow : Window
                     if (tr is not null && _analyzer.EnqueueIfNeeded(tr, settingsSnapshot))
                         Interlocked.Increment(ref queuedAnalysis);
                 }));
+
+            if (_isClosing)
+                return;
 
             RefreshPlaylists();
             RefreshTrackList();
@@ -1501,6 +1534,10 @@ public partial class MainWindow : Window
                     MessageBoxImage.Warning);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Application shutting down during library refresh; next startup will resume automatically.
+        }
         finally
         {
             _isRefreshingLibrary = false;
@@ -1519,6 +1556,8 @@ public partial class MainWindow : Window
             ApplySettingsToEngineAndUi();
             _chipMixerSignature = string.Empty; // refresh theme colors
             RefreshTrackList();
+            _analysisFailedIds.Clear();
+            _lastAnalysisError = null;
             EnqueueAllTracksNeedingAnalysis();
             StatusMessageText.Text = "設定を保存しました。";
         }
@@ -1747,7 +1786,9 @@ public partial class MainWindow : Window
             }
 
             RefreshTrackList();
-            _analyzer.EnqueueIfNeeded(track, _settings);
+            var fresh = _db.GetTrackById(track.Id);
+            if (fresh is not null)
+                _analyzer.EnqueueIfNeeded(fresh, _settings);
             RefreshCurrentTrackLoudness();
             StatusMessageText.Text = $"「{track.DisplayTitle}」の個別設定を更新しました。";
         }

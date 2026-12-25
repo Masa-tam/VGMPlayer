@@ -406,26 +406,61 @@ public partial class MainWindow : Window
         UpdateChipMixer(snap);
         EqEffectivePreampText.Text = $"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB";
 
-        int pending = _analyzer.PendingCount;
+        var progress = _analyzer.GetProgressSnapshot();
         int failed = _analysisFailedIds.Count;
-        if (pending > 0)
+        if (progress.PendingCount > 0 || progress.IsAnalyzing)
         {
+            AnalysisProgressBar.Visibility = Visibility.Visible;
+            int done = progress.CompletedCount + progress.FailedCount;
+            int total = progress.TotalCount;
             string failSuffix = failed > 0 ? $" / 失敗 {failed}" : string.Empty;
-            AnalysisStatusText.Text = _analyzer.IsAnalyzing
-                ? $"LUFS 解析中 (残り {pending} 曲{failSuffix})"
-                : $"LUFS 解析待機: {pending} 曲{failSuffix}";
-            AnalysisStatusText.ToolTip = failed > 0 ? _lastAnalysisError : null;
-        }
-        else if (failed > 0)
-        {
-            AnalysisStatusText.Text = $"LUFS 解析失敗: {failed} 曲";
-            AnalysisStatusText.ToolTip = _lastAnalysisError;
+            if (total > 0)
+            {
+                AnalysisProgressBar.IsIndeterminate = false;
+                double ratio = Math.Clamp((double)done / total, 0.0, 1.0);
+                AnalysisProgressBar.Value = ratio;
+                int pct = (int)Math.Floor(ratio * 100.0);
+                string shortLabel = TruncateLabel(progress.CurrentTrackLabel, 24);
+                string trackSuffix = !string.IsNullOrEmpty(shortLabel) ? $" — {shortLabel}" : string.Empty;
+                AnalysisStatusText.Text = $"LUFS 解析中 {done}/{total} ({pct}%){failSuffix}{trackSuffix}";
+            }
+            else
+            {
+                AnalysisProgressBar.IsIndeterminate = true;
+                AnalysisStatusText.Text = $"LUFS 解析中 (残り {progress.PendingCount} 曲{failSuffix})";
+            }
+
+            string tooltip = $"LUFS キャッシュ生成: {done} / {total} 曲完了 (残り {progress.PendingCount} 曲)";
+            if (!string.IsNullOrWhiteSpace(progress.CurrentTrackLabel))
+                tooltip += $"\n解析中: {progress.CurrentTrackLabel}";
+            if (failed > 0 && !string.IsNullOrWhiteSpace(_lastAnalysisError))
+                tooltip += $"\n直近エラー: {_lastAnalysisError}";
+            AnalysisStatusPanel.ToolTip = tooltip;
         }
         else
         {
-            AnalysisStatusText.Text = string.Empty;
-            AnalysisStatusText.ToolTip = null;
+            AnalysisProgressBar.Visibility = Visibility.Collapsed;
+            AnalysisProgressBar.IsIndeterminate = false;
+            AnalysisProgressBar.Value = 0;
+            if (failed > 0)
+            {
+                AnalysisStatusText.Text = $"LUFS 解析失敗: {failed} 曲";
+                AnalysisStatusPanel.ToolTip = _lastAnalysisError;
+            }
+            else
+            {
+                AnalysisStatusText.Text = string.Empty;
+                AnalysisStatusPanel.ToolTip = null;
+            }
         }
+    }
+
+    private static string TruncateLabel(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+        string trimmed = text.Trim();
+        return trimmed.Length <= maxLength ? trimmed : $"{trimmed[..(maxLength - 1)]}…";
     }
 
     private void UpdateChipMixer(VisualizerSnapshot snap)
@@ -1182,21 +1217,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private void EnqueueTrackById(long trackId, bool fileChanged, AppSettings settingsSnapshot)
+    private void EnqueueTrackById(long trackId, bool fileChanged, AppSettings settingsSnapshot, bool priority = false)
     {
         if (fileChanged)
             _analyzer.InvalidateTrack(trackId);
         var track = _db.GetTrackById(trackId);
         if (track is not null)
-            _analyzer.EnqueueIfNeeded(track, settingsSnapshot);
+            _analyzer.EnqueueIfNeeded(track, settingsSnapshot, priority);
     }
 
-    private int EnqueueTracksByIds(IEnumerable<long> trackIds)
+    private int EnqueueTracksByIds(IEnumerable<long> trackIds, bool priority = false)
     {
         int count = 0;
         foreach (var track in _db.GetTracksByIds(trackIds))
         {
-            if (_analyzer.EnqueueIfNeeded(track, _settings))
+            if (_analyzer.EnqueueIfNeeded(track, _settings, priority))
                 count++;
         }
         return count;
@@ -1213,7 +1248,7 @@ public partial class MainWindow : Window
         return count;
     }
 
-    private async Task ImportPathsAsync(IEnumerable<string> paths, long? targetPlaylistId)
+    private async Task ImportPathsAsync(IEnumerable<string> paths, long? targetPlaylistId, bool prioritize = false)
     {
         StatusMessageText.Text = "ファイルをスキャン中...";
         var errors = new List<string>();
@@ -1228,7 +1263,7 @@ public partial class MainWindow : Window
                 settingsSnapshot.DefaultParseMode,
                 progress,
                 errors: errors,
-                onTrackImported: (id, fileChanged) => EnqueueTrackById(id, fileChanged, settingsSnapshot)));
+                onTrackImported: (id, fileChanged) => EnqueueTrackById(id, fileChanged, settingsSnapshot, priority: prioritize)));
 
         if (targetPlaylistId.HasValue && importedIds.Count > 0)
             _db.AddPlaylistItems(targetPlaylistId.Value, importedIds);
@@ -1237,7 +1272,7 @@ public partial class MainWindow : Window
         RefreshTrackList();
 
         // Ensure any newly imported tracks needing analysis are queued if settings changed mid-scan
-        EnqueueTracksByIds(importedIds);
+        EnqueueTracksByIds(importedIds, priority: prioritize);
         if (targetPlaylistId.HasValue && _playQueuePlaylistId == targetPlaylistId.Value)
             RefreshCurrentTrackLoudness();
 
@@ -1585,7 +1620,7 @@ public partial class MainWindow : Window
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) == true)
-            await ImportPathsAsync(dlg.FileNames, _activePlaylistId);
+            await ImportPathsAsync(dlg.FileNames, _activePlaylistId, prioritize: true);
     }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -1942,7 +1977,7 @@ public partial class MainWindow : Window
             RefreshTrackList();
             var fresh = _db.GetTrackById(track.Id);
             if (fresh is not null)
-                _analyzer.EnqueueIfNeeded(fresh, _settings);
+                _analyzer.EnqueueIfNeeded(fresh, _settings, priority: true);
             RefreshCurrentTrackLoudness();
             StatusMessageText.Text = $"「{track.DisplayTitle}」の個別設定を更新しました。";
         }
@@ -1951,12 +1986,18 @@ public partial class MainWindow : Window
     private void ReanalyzeSelected_Click(object sender, RoutedEventArgs e)
     {
         var selected = GetSelectedTracks();
+        int queued = 0;
         foreach (var tr in selected)
         {
-            if (!tr.IsMissing)
-                _analyzer.Enqueue(tr.Id, VgmDatabase.ResolvePlaybackSettings(tr, _settings), force: true);
+            if (tr.IsMissing)
+                continue;
+            _analysisFailedIds.Remove(tr.Id);
+            _analyzer.Enqueue(tr.Id, VgmDatabase.ResolvePlaybackSettings(tr, _settings), priority: true, force: true, displayLabel: tr.DisplayTitle);
+            queued++;
         }
-        StatusMessageText.Text = $"{selected.Count} 曲を再解析キューへ追加しました。";
+        StatusMessageText.Text = queued > 0
+            ? $"{queued} 曲を優先再解析キューへ追加しました。"
+            : "再解析可能な曲が選択されていません。";
     }
 
     private void ExportWav_Click(object sender, RoutedEventArgs e)
@@ -2060,7 +2101,8 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
-            await ImportPathsAsync(files, null);
+            bool prioritize = files.Length <= 20 && !files.Any(Directory.Exists);
+            await ImportPathsAsync(files, null, prioritize: prioritize);
             e.Handled = true;
         }
     }
@@ -2080,7 +2122,8 @@ public partial class MainWindow : Window
         if (FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext is PlaylistRecord hoveredPl)
             targetPlId = hoveredPl.Id;
 
-        await ImportPathsAsync(files, targetPlId);
+        bool prioritize = files.Length <= 20 && !files.Any(Directory.Exists);
+        await ImportPathsAsync(files, targetPlId, prioritize: prioritize);
         e.Handled = true;
     }
 
@@ -2120,7 +2163,8 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
-            await ImportPathsAsync(files, _activePlaylistId);
+            bool prioritize = files.Length <= 20 && !files.Any(Directory.Exists);
+            await ImportPathsAsync(files, _activePlaylistId, prioritize: prioritize);
             e.Handled = true;
             return;
         }

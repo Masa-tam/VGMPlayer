@@ -4,9 +4,23 @@ using VGMPlayer.Core;
 
 namespace VGMPlayer.Data;
 
+public readonly record struct AnalysisProgressSnapshot(
+    bool IsAnalyzing,
+    int PendingCount,
+    int CompletedCount,
+    int FailedCount,
+    int TotalCount,
+    string? CurrentTrackLabel);
+
 public sealed class AnalysisWorker : IDisposable
 {
-    private readonly record struct QueueItem(long TrackId, TrackPlaybackSettings Settings, string ConfigHash, bool Force);
+    private readonly record struct QueueItem(
+        long TrackId,
+        TrackPlaybackSettings Settings,
+        string ConfigHash,
+        bool Force,
+        string DisplayLabel,
+        long Sequence);
 
     private readonly VgmDatabase _db;
     private readonly ConcurrentQueue<QueueItem> _priorityQueue = new();
@@ -14,6 +28,15 @@ public sealed class AnalysisWorker : IDisposable
     private readonly ConcurrentDictionary<long, string> _enqueuedHashes = new();
     private readonly ConcurrentDictionary<long, string> _completedHashes = new();
     private readonly ConcurrentDictionary<long, string> _desiredHashes = new();
+    private readonly object _progressLock = new();
+    private readonly HashSet<long> _batchAllIds = [];
+    private readonly HashSet<long> _batchCompletedIds = [];
+    private readonly HashSet<long> _batchFailedIds = [];
+    private readonly Dictionary<long, int> _queuedCounts = [];
+    private readonly Dictionary<long, long> _latestSeqByTrack = [];
+    private long _nextSequence;
+    private long? _activeTrackId;
+    private string? _currentTrackLabel;
     private readonly AutoResetEvent _signal = new(false);
     private readonly CancellationTokenSource _cts = new();
     private readonly Thread _workerThread;
@@ -21,7 +44,20 @@ public sealed class AnalysisWorker : IDisposable
     private volatile bool _disposed;
 
     public bool IsAnalyzing => Volatile.Read(ref _activeCount) > 0;
-    public int PendingCount => _priorityQueue.Count + _queue.Count + Volatile.Read(ref _activeCount);
+    public int PendingCount => GetProgressSnapshot().PendingCount;
+
+    public AnalysisProgressSnapshot GetProgressSnapshot()
+    {
+        lock (_progressLock)
+        {
+            int total = _batchAllIds.Count;
+            int completed = _batchCompletedIds.Count;
+            int failed = _batchFailedIds.Count;
+            int pending = Math.Max(0, total - completed - failed);
+            bool isAnalyzing = Volatile.Read(ref _activeCount) > 0;
+            return new AnalysisProgressSnapshot(isAnalyzing, pending, completed, failed, total, _currentTrackLabel);
+        }
+    }
 
     public event Action<TrackAnalysisRecord>? AnalysisCompleted;
     public event Action<long, string>? AnalysisFailed;
@@ -45,7 +81,7 @@ public sealed class AnalysisWorker : IDisposable
         _desiredHashes.TryRemove(trackId, out _);
     }
 
-    public bool Enqueue(long trackId, TrackPlaybackSettings settings, bool priority = false, bool force = false)
+    public bool Enqueue(long trackId, TrackPlaybackSettings settings, bool priority = false, bool force = false, string? displayLabel = null)
     {
         if (_disposed)
             return false;
@@ -58,10 +94,15 @@ public sealed class AnalysisWorker : IDisposable
                  string.Equals(doneHash, hash, StringComparison.Ordinal))
             return false;
 
-        var item = new QueueItem(trackId, settings, hash, force);
+        string label = !string.IsNullOrWhiteSpace(displayLabel)
+            ? displayLabel.Trim()
+            : Path.GetFileNameWithoutExtension(settings.FilePath);
+        long seq = Interlocked.Increment(ref _nextSequence);
+        var item = new QueueItem(trackId, settings, hash, force, label, seq);
         if (priority || force)
         {
             _enqueuedHashes[trackId] = hash;
+            RegisterEnqueuedForProgress(trackId, seq);
             if (priority)
                 _priorityQueue.Enqueue(item);
             else
@@ -75,9 +116,54 @@ public sealed class AnalysisWorker : IDisposable
             return false;
 
         _enqueuedHashes[trackId] = hash;
+        RegisterEnqueuedForProgress(trackId, seq);
         _queue.Enqueue(item);
         _signal.Set();
         return true;
+    }
+
+    private void RegisterEnqueuedForProgress(long trackId, long seq)
+    {
+        lock (_progressLock)
+        {
+            int currentPending = Math.Max(0, _batchAllIds.Count - _batchCompletedIds.Count - _batchFailedIds.Count);
+            if (currentPending == 0 && !_activeTrackId.HasValue)
+            {
+                _batchAllIds.Clear();
+                _batchCompletedIds.Clear();
+                _batchFailedIds.Clear();
+            }
+
+            _batchAllIds.Add(trackId);
+            _batchCompletedIds.Remove(trackId);
+            _batchFailedIds.Remove(trackId);
+            _queuedCounts[trackId] = _queuedCounts.TryGetValue(trackId, out int c) ? c + 1 : 1;
+            _latestSeqByTrack[trackId] = seq;
+        }
+    }
+
+    private void MarkFinishedForProgress(long trackId, long seq, bool succeeded)
+    {
+        lock (_progressLock)
+        {
+            bool newerStillQueued = _latestSeqByTrack.TryGetValue(trackId, out long latest)
+                                    && latest > seq
+                                    && _queuedCounts.TryGetValue(trackId, out int queued)
+                                    && queued > 1;
+            if (newerStillQueued)
+                return;
+
+            if (succeeded)
+            {
+                _batchCompletedIds.Add(trackId);
+                _batchFailedIds.Remove(trackId);
+            }
+            else
+            {
+                _batchFailedIds.Add(trackId);
+                _batchCompletedIds.Remove(trackId);
+            }
+        }
     }
 
     public bool EnqueueIfNeeded(TrackRecord track, AppSettings appSettings, bool priority = false)
@@ -99,7 +185,7 @@ public sealed class AnalysisWorker : IDisposable
             return false;
 
         _completedHashes.TryRemove(track.Id, out _);
-        return Enqueue(track.Id, settings, priority, force: false);
+        return Enqueue(track.Id, settings, priority, force: false, displayLabel: track.DisplayTitle);
     }
 
     private void RunLoop()
@@ -126,6 +212,11 @@ public sealed class AnalysisWorker : IDisposable
                     continue;
 
                 Volatile.Write(ref _activeCount, 1);
+                lock (_progressLock)
+                {
+                    _activeTrackId = item.TrackId;
+                    _currentTrackLabel = item.DisplayLabel;
+                }
                 var result = LoudnessAnalyzer.AnalyzeFile(item.Settings, token);
                 if (!item.Force &&
                     _desiredHashes.TryGetValue(item.TrackId, out string? latestAfter) &&
@@ -152,6 +243,7 @@ public sealed class AnalysisWorker : IDisposable
 
                 _db.SaveAnalysis(rec);
                 _completedHashes[item.TrackId] = result.ConfigHash;
+                MarkFinishedForProgress(item.TrackId, item.Sequence, succeeded: true);
                 AnalysisCompleted?.Invoke(rec);
             }
             catch (OperationCanceledException)
@@ -160,12 +252,39 @@ public sealed class AnalysisWorker : IDisposable
             }
             catch (Exception ex)
             {
+                MarkFinishedForProgress(item.TrackId, item.Sequence, succeeded: false);
                 AnalysisFailed?.Invoke(item.TrackId, ex.Message);
             }
             finally
             {
                 Volatile.Write(ref _activeCount, 0);
-                _enqueuedHashes.TryRemove(new KeyValuePair<long, string>(item.TrackId, item.ConfigHash));
+                bool stillQueuedForTrack = false;
+                lock (_progressLock)
+                {
+                    if (_activeTrackId == item.TrackId)
+                    {
+                        _activeTrackId = null;
+                        _currentTrackLabel = null;
+                    }
+                    if (_queuedCounts.TryGetValue(item.TrackId, out int remaining))
+                    {
+                        if (remaining <= 1)
+                            _queuedCounts.Remove(item.TrackId);
+                        else
+                        {
+                            _queuedCounts[item.TrackId] = remaining - 1;
+                            stillQueuedForTrack = true;
+                        }
+                    }
+                    if (!stillQueuedForTrack &&
+                        !_batchCompletedIds.Contains(item.TrackId) &&
+                        !_batchFailedIds.Contains(item.TrackId))
+                    {
+                        _batchAllIds.Remove(item.TrackId);
+                    }
+                }
+                if (!stillQueuedForTrack)
+                    _enqueuedHashes.TryRemove(new KeyValuePair<long, string>(item.TrackId, item.ConfigHash));
             }
         }
     }

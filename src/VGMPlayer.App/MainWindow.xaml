@@ -350,7 +350,15 @@
                         Padding="8,1" FontSize="10.5" Margin="8,0,0,0"
                         ToolTip="既定の解析モードを Compat / Strict で切替"
                         Click="ToggleParseMode_Click" />
-                <TextBlock x:Name="AnalysisStatusText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <StackPanel x:Name="AnalysisStatusPanel" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <ProgressBar x:Name="AnalysisProgressBar" Width="96" Height="10" Minimum="0" Maximum="1" Value="0"
+                                 VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed"
+                                 Foreground="{DynamicResource AccentBrush}"
+                                 Background="{DynamicResource BgBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}"
+                                 BorderThickness="1" />
+                    <TextBlock x:Name="AnalysisStatusText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                </StackPanel>
                 <TextBlock x:Name="StatusMessageText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Text="準備完了（VGM / VGZ ファイルまたはフォルダをドラッグ＆ドロップして登録できます）" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>

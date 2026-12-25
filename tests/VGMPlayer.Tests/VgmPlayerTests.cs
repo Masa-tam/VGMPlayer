@@ -1423,4 +1423,195 @@ public sealed class VgmPlayerTests : IDisposable
         data.CopyTo(vgm, 0x80);
         return vgm;
     }
+
+    [Fact]
+    public void AnalysisWorker_TracksBatchProgressAndCurrentTrackLabel()
+    {
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "progress.db"));
+        var settings = new AppSettings();
+        var ids = new long[3];
+        var tracks = new TrackRecord[3];
+        for (int i = 0; i < 3; i++)
+        {
+            string p = Path.Combine(_tempDir, $"prog_{i}.vgm");
+            File.WriteAllBytes(p, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+            ids[i] = db.UpsertTrack(LibraryScanner.ScanFile(p, settings.DefaultParseMode));
+            tracks[i] = db.GetTrackById(ids[i])!;
+        }
+
+        using var worker = new AnalysisWorker(db);
+        var midPause = new ManualResetEventSlim(false);
+        var midGate = new ManualResetEventSlim(false);
+        int doneCount = 0;
+        var allDone = new ManualResetEventSlim(false);
+        var failedEvent = new ManualResetEventSlim(false);
+
+        worker.AnalysisCompleted += rec =>
+        {
+            if (rec.TrackId == ids[0] && doneCount == 0)
+            {
+                midPause.Set();
+                midGate.Wait(TimeSpan.FromSeconds(5));
+            }
+            if (Interlocked.Increment(ref doneCount) >= 3)
+                allDone.Set();
+        };
+        worker.AnalysisFailed += (_, _) => failedEvent.Set();
+
+        Assert.True(worker.Enqueue(ids[0], VgmDatabase.ResolvePlaybackSettings(tracks[0], settings), displayLabel: "Track Zero"));
+        Assert.True(midPause.Wait(TimeSpan.FromSeconds(5)));
+
+        // While worker is paused inside ids[0]'s AnalysisCompleted callback, enqueue ids[1] and ids[2]
+        Assert.True(worker.EnqueueIfNeeded(tracks[1], settings));
+        Assert.True(worker.EnqueueIfNeeded(tracks[2], settings));
+
+        var mid = worker.GetProgressSnapshot();
+        Assert.Equal(3, mid.TotalCount);
+        Assert.Equal(1, mid.CompletedCount);
+        Assert.Equal(0, mid.FailedCount);
+        Assert.Equal(2, mid.PendingCount);
+        Assert.True(mid.IsAnalyzing);
+        Assert.Equal("Track Zero", mid.CurrentTrackLabel);
+
+        midGate.Set();
+        Assert.True(allDone.Wait(TimeSpan.FromSeconds(5)));
+
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        AnalysisProgressSnapshot finalSnap;
+        do
+        {
+            finalSnap = worker.GetProgressSnapshot();
+            if (finalSnap.PendingCount == 0 && !finalSnap.IsAnalyzing)
+                break;
+            Thread.Sleep(10);
+        } while (DateTime.UtcNow < deadline);
+
+        Assert.Equal(3, finalSnap.TotalCount);
+        Assert.Equal(3, finalSnap.CompletedCount);
+        Assert.Equal(0, finalSnap.FailedCount);
+        Assert.Equal(0, finalSnap.PendingCount);
+        Assert.False(finalSnap.IsAnalyzing);
+        Assert.Null(finalSnap.CurrentTrackLabel);
+
+        // Fresh batch after idle: forced re-analysis of 1 track resets batch counters
+        var singleDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += rec =>
+        {
+            if (rec.TrackId == ids[1])
+                singleDone.Set();
+        };
+        Assert.True(worker.Enqueue(ids[1], VgmDatabase.ResolvePlaybackSettings(tracks[1], settings), force: true, displayLabel: "Single Refresh"));
+        Assert.True(singleDone.Wait(TimeSpan.FromSeconds(5)));
+
+        deadline = DateTime.UtcNow.AddSeconds(2);
+        do
+        {
+            finalSnap = worker.GetProgressSnapshot();
+            if (finalSnap.PendingCount == 0 && !finalSnap.IsAnalyzing)
+                break;
+            Thread.Sleep(10);
+        } while (DateTime.UtcNow < deadline);
+
+        Assert.Equal(1, finalSnap.TotalCount);
+        Assert.Equal(1, finalSnap.CompletedCount);
+        Assert.Equal(0, finalSnap.FailedCount);
+        Assert.Equal(0, finalSnap.PendingCount);
+
+        // Failing item counts in FailedCount and clears PendingCount
+        var missingSettings = VgmDatabase.ResolvePlaybackSettings(tracks[2], settings) with
+        {
+            FilePath = Path.Combine(_tempDir, "does_not_exist.vgm")
+        };
+        Assert.True(worker.Enqueue(ids[2], missingSettings, force: true, displayLabel: "Broken Track"));
+        Assert.True(failedEvent.Wait(TimeSpan.FromSeconds(5)));
+
+        deadline = DateTime.UtcNow.AddSeconds(2);
+        do
+        {
+            finalSnap = worker.GetProgressSnapshot();
+            if (finalSnap.PendingCount == 0 && !finalSnap.IsAnalyzing)
+                break;
+            Thread.Sleep(10);
+        } while (DateTime.UtcNow < deadline);
+
+        Assert.Equal(1, finalSnap.TotalCount);
+        Assert.Equal(0, finalSnap.CompletedCount);
+        Assert.Equal(1, finalSnap.FailedCount);
+        Assert.Equal(0, finalSnap.PendingCount);
+    }
+
+    [Fact]
+    public void AnalysisWorker_PriorityForceReanalyze_RunsAheadOfRegularQueue()
+    {
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "priority.db"));
+        var settings = new AppSettings();
+        var ids = new long[5];
+        var tracks = new TrackRecord[5];
+        for (int i = 0; i < 5; i++)
+        {
+            string p = Path.Combine(_tempDir, $"prio_{i}.vgm");
+            File.WriteAllBytes(p, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+            ids[i] = db.UpsertTrack(LibraryScanner.ScanFile(p, settings.DefaultParseMode));
+            tracks[i] = db.GetTrackById(ids[i])!;
+        }
+
+        using var worker = new AnalysisWorker(db);
+        var pausedAtFirst = new ManualResetEventSlim(false);
+        var resumeGate = new ManualResetEventSlim(false);
+        var allDone = new ManualResetEventSlim(false);
+        var completedOrder = new List<long>();
+        object orderLock = new();
+
+        worker.AnalysisCompleted += rec =>
+        {
+            int count;
+            lock (orderLock)
+            {
+                completedOrder.Add(rec.TrackId);
+                count = completedOrder.Count;
+            }
+            if (rec.TrackId == ids[0] && count == 1)
+            {
+                pausedAtFirst.Set();
+                resumeGate.Wait(TimeSpan.FromSeconds(5));
+            }
+            if (count >= 5)
+                allDone.Set();
+        };
+
+        Assert.True(worker.EnqueueIfNeeded(tracks[0], settings));
+        Assert.True(pausedAtFirst.Wait(TimeSpan.FromSeconds(5)));
+
+        // Queue ids[1..4] normally, then promote ids[4] with priority: true, force: true
+        for (int i = 1; i <= 4; i++)
+            Assert.True(worker.EnqueueIfNeeded(tracks[i], settings, priority: false));
+
+        Assert.True(worker.Enqueue(ids[4], VgmDatabase.ResolvePlaybackSettings(tracks[4], settings), priority: true, force: true, displayLabel: "PriorityTrack"));
+        Assert.Equal(5, worker.GetProgressSnapshot().TotalCount);
+
+        resumeGate.Set();
+        Assert.True(allDone.Wait(TimeSpan.FromSeconds(5)));
+
+        // Give worker a moment to dequeue & skip the stale regular-queue duplicate for ids[4]
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (DateTime.UtcNow < deadline)
+        {
+            var snap = worker.GetProgressSnapshot();
+            if (snap.PendingCount == 0 && !snap.IsAnalyzing)
+                break;
+            Thread.Sleep(10);
+        }
+
+        lock (orderLock)
+        {
+            Assert.Equal(5, completedOrder.Count);
+            Assert.Equal(ids[0], completedOrder[0]);
+            Assert.Equal(ids[4], completedOrder[1]);
+        }
+
+        var finalSnap = worker.GetProgressSnapshot();
+        Assert.Equal(5, finalSnap.TotalCount);
+        Assert.Equal(5, finalSnap.CompletedCount);
+        Assert.Equal(0, finalSnap.PendingCount);
+    }
 }

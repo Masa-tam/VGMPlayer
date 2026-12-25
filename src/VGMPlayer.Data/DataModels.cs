@@ -104,7 +104,8 @@ public sealed record TrackAnalysisRecord(
     double TruePeakDb,
     double SamplePeakDb,
     ulong MeasuredTicks,
-    string AnalyzedAt);
+    string AnalyzedAt,
+    string CoresJson = "");
 
 public sealed class TrackOverrideRecord
 {
@@ -193,6 +194,31 @@ public sealed class TrackRecord
     public string LufsText => Analysis is not null && double.IsFinite(Analysis.IntegratedLufs)
         ? (AnalysisStale ? $"{Analysis.IntegratedLufs:F1}*" : $"{Analysis.IntegratedLufs:F1}")
         : "未解析";
+
+    public string AnalyzedCoresSummary
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Analysis?.CoresJson))
+                return string.Empty;
+
+            try
+            {
+                var cores = System.Text.Json.JsonSerializer.Deserialize<List<ResolvedChipCoreVersion>>(
+                    Analysis.CoresJson,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+                if (cores is null || cores.Count == 0)
+                    return string.Empty;
+                return string.Join(", ", cores
+                    .Select(c => $"{c.CoreId} v{c.Version}")
+                    .Distinct(StringComparer.Ordinal));
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+    }
 
     public string StatusBadge
     {

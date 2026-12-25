@@ -7,7 +7,8 @@ public sealed record LoudnessAnalysisResult(
     double TruePeakDb,
     double SamplePeakDb,
     ulong MeasuredTicks,
-    string ConfigHash);
+    string ConfigHash,
+    IReadOnlyList<ResolvedChipCoreVersion>? AnalyzedCores = null);
 
 /// <summary>
 /// ITU-R BS.1770-4 / EBU R128 loudness meter supporting Momentary (400 ms), Short-term (3 s), and gated Integrated LUFS.
@@ -294,6 +295,16 @@ public static class LoudnessAnalyzer
         ExternalBankLoader.ApplyTo(player, opts, settings.Banks);
         player.Open(opts);
 
+        var analyzedCores = player.GetTracks()
+            .Select(t => new ResolvedChipCoreVersion(
+                t.Key.Chip,
+                t.Core.Variant,
+                t.Key.Instance,
+                t.Core.Id,
+                t.Core.Version,
+                t.Core.Revision))
+            .ToList();
+
         var meter = new LoudnessMeter(analysisRate);
         var truePeak = new TruePeakDetector();
         float samplePeak = 0f;
@@ -328,6 +339,7 @@ public static class LoudnessAnalyzer
             truePeak.MaxTruePeakDb,
             samplePeakDb,
             info.Ticks,
-            settings.ComputeAnalysisConfigHash());
+            settings.ComputeAnalysisConfigHash(),
+            analyzedCores);
     }
 }

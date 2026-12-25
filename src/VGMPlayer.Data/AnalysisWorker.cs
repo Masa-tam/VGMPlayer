@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using VGMPlayer.Core;
 
 namespace VGMPlayer.Data;
@@ -113,6 +114,10 @@ public sealed class AnalysisWorker : IDisposable
                 double truePeakDb = double.IsFinite(result.TruePeakDb) ? result.TruePeakDb : -180.0;
                 double samplePeakDb = double.IsFinite(result.SamplePeakDb) ? result.SamplePeakDb : -180.0;
 
+                string coresJson = result.AnalyzedCores is not null && result.AnalyzedCores.Count > 0
+                    ? JsonSerializer.Serialize(result.AnalyzedCores, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+                    : string.Empty;
+
                 var rec = new TrackAnalysisRecord(
                     item.TrackId,
                     result.ConfigHash,
@@ -120,7 +125,8 @@ public sealed class AnalysisWorker : IDisposable
                     truePeakDb,
                     samplePeakDb,
                     result.MeasuredTicks,
-                    DateTime.UtcNow.ToString("O"));
+                    DateTime.UtcNow.ToString("O"),
+                    coresJson);
 
                 _db.SaveAnalysis(rec);
                 _completedHashes[item.TrackId] = result.ConfigHash;

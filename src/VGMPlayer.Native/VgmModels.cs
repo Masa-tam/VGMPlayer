@@ -84,6 +84,37 @@ public sealed record VgmDiagnosticInfo(
     ulong Order,
     VgmChipKey Key);
 
+public sealed record VgmVoiceInfo(
+    uint Id,
+    VgmVoiceKind Kind,
+    uint Group,
+    VgmVoiceCaps Capabilities,
+    bool Mute,
+    bool Solo,
+    string Name);
+
+public sealed record VgmVoiceState(
+    VgmVoiceValidFields ValidFields,
+    ulong TimeTick,
+    uint TimeFrac,
+    VgmVoiceKind Kind,
+    bool Active,
+    bool KeyOn,
+    uint Instrument,
+    double FrequencyHz,
+    ulong SamplePosition,
+    uint PanMask,
+    uint Level);
+
+public readonly record struct VgmObservedEvent(
+    bool Replay,
+    bool Stream,
+    uint Variant,
+    VgmChipKey Key,
+    bool IsWrite,
+    bool IsMemory,
+    bool IsReset);
+
 public sealed class VgmLimitsConfig
 {
     public ulong Input { get; set; }

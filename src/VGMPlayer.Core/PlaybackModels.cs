@@ -45,6 +45,14 @@ public sealed record BankSettings
     public uint MelodyMode { get; init; } // 0 = reference CRC, 1 = custom 120-byte melody
 }
 
+public sealed record ResolvedChipCoreVersion(
+    uint ChipId,
+    uint Variant,
+    uint Instance,
+    string CoreId,
+    string Version,
+    string Revision);
+
 public sealed record TrackPlaybackSettings
 {
     public required string FilePath { get; init; }
@@ -58,6 +66,7 @@ public sealed record TrackPlaybackSettings
     public BankSettings Banks { get; init; } = new();
     public IReadOnlyDictionary<VgmChipKey, string>? CoreChoices { get; init; }
     public IReadOnlyList<(uint ChipId, uint Variant, uint Instance)>? UsedChips { get; init; }
+    public IReadOnlyList<ResolvedChipCoreVersion>? ResolvedCoreVersions { get; init; }
 
     public string ComputeAnalysisConfigHash()
     {
@@ -67,7 +76,7 @@ public sealed record TrackPlaybackSettings
         bool hasVrc7 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2413 && c.Variant == 1);
 
         var sb = new StringBuilder();
-        sb.Append("v2|").Append((int)ParseMode).Append('|');
+        sb.Append("v3|").Append((int)ParseMode).Append('|');
 
         if (hasOpna)
         {
@@ -99,6 +108,16 @@ public sealed record TrackPlaybackSettings
                     : UsedChips!.Any(c => c.ChipId == kv.Key.Chip && c.Instance == kv.Key.Instance));
                 if (applies)
                     sb.Append($"{kv.Key.Chip:X2}:{kv.Key.Instance}={kv.Value};");
+            }
+        }
+        if (ResolvedCoreVersions is not null)
+        {
+            foreach (var c in ResolvedCoreVersions
+                .OrderBy(x => x.ChipId)
+                .ThenBy(x => x.Variant)
+                .ThenBy(x => x.Instance))
+            {
+                sb.Append($"core:{c.ChipId:X2}/{c.Variant}:{c.Instance}={c.CoreId}@{c.Version}#{c.Revision};");
             }
         }
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));

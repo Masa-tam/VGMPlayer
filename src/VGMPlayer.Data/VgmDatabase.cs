@@ -7,6 +7,7 @@ namespace VGMPlayer.Data;
 
 public sealed class VgmDatabase : IDisposable
 {
+    private const int CurrentSchemaVersion = 2;
     private readonly string _connectionString;
     private readonly object _sync = new();
 
@@ -102,6 +103,7 @@ public sealed class VgmDatabase : IDisposable
                     sample_peak_db REAL NOT NULL,
                     measured_ticks INTEGER NOT NULL,
                     analyzed_at TEXT NOT NULL,
+                    cores_json TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
                 );
 
@@ -146,7 +148,47 @@ public sealed class VgmDatabase : IDisposable
                 """;
             cmd.ExecuteNonQuery();
 
+            MigrateSchema(conn);
             SeedBuiltinEqPresets(conn);
+        }
+    }
+
+    private static void MigrateSchema(SqliteConnection conn)
+    {
+        int schemaVersion;
+        using (var verCmd = conn.CreateCommand())
+        {
+            verCmd.CommandText = "PRAGMA user_version;";
+            schemaVersion = Convert.ToInt32(verCmd.ExecuteScalar() ?? 0);
+        }
+
+        if (schemaVersion < CurrentSchemaVersion)
+        {
+            bool hasCoresJson = false;
+            using (var infoCmd = conn.CreateCommand())
+            {
+                infoCmd.CommandText = "PRAGMA table_info(track_analysis);";
+                using var r = infoCmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (string.Equals(r.GetString(1), "cores_json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasCoresJson = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasCoresJson)
+            {
+                using var alter = conn.CreateCommand();
+                alter.CommandText = "ALTER TABLE track_analysis ADD COLUMN cores_json TEXT NOT NULL DEFAULT '';";
+                alter.ExecuteNonQuery();
+            }
+
+            using var setVer = conn.CreateCommand();
+            setVer.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
+            setVer.ExecuteNonQuery();
         }
     }
 
@@ -180,7 +222,7 @@ public sealed class VgmDatabase : IDisposable
         t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
         t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
         t.warning_count, t.status, t.added_at,
-        a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at,
+        a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at, a.cores_json,
         o.json_data
         """;
 
@@ -547,15 +589,16 @@ public sealed class VgmDatabase : IDisposable
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO track_analysis (track_id, config_hash, integrated_lufs, true_peak_db, sample_peak_db, measured_ticks, analyzed_at)
-                VALUES ($tid, $hash, $lufs, $tp, $sp, $ticks, $at)
+                INSERT INTO track_analysis (track_id, config_hash, integrated_lufs, true_peak_db, sample_peak_db, measured_ticks, analyzed_at, cores_json)
+                VALUES ($tid, $hash, $lufs, $tp, $sp, $ticks, $at, $cores)
                 ON CONFLICT(track_id) DO UPDATE SET
                     config_hash = excluded.config_hash,
                     integrated_lufs = excluded.integrated_lufs,
                     true_peak_db = excluded.true_peak_db,
                     sample_peak_db = excluded.sample_peak_db,
                     measured_ticks = excluded.measured_ticks,
-                    analyzed_at = excluded.analyzed_at;
+                    analyzed_at = excluded.analyzed_at,
+                    cores_json = excluded.cores_json;
                 """;
             cmd.Parameters.AddWithValue("$tid", record.TrackId);
             cmd.Parameters.AddWithValue("$hash", record.ConfigHash);
@@ -564,6 +607,7 @@ public sealed class VgmDatabase : IDisposable
             cmd.Parameters.AddWithValue("$sp", double.IsFinite(record.SamplePeakDb) ? record.SamplePeakDb : -180.0);
             cmd.Parameters.AddWithValue("$ticks", (long)record.MeasuredTicks);
             cmd.Parameters.AddWithValue("$at", record.AnalyzedAt);
+            cmd.Parameters.AddWithValue("$cores", record.CoresJson ?? string.Empty);
             cmd.ExecuteNonQuery();
         }
     }
@@ -930,6 +974,22 @@ public sealed class VgmDatabase : IDisposable
                 mergedCores[k] = v;
         }
 
+        var resolvedCoreVersions = new List<ResolvedChipCoreVersion>(track.Chips.Count);
+        foreach (var chip in track.Chips)
+        {
+            var resolved = VgmStandardCoreCatalog.ResolveEffectiveCore(chip.ChipId, chip.Variant, chip.Instance, mergedCores);
+            if (resolved is not null)
+            {
+                resolvedCoreVersions.Add(new ResolvedChipCoreVersion(
+                    chip.ChipId,
+                    chip.Variant,
+                    chip.Instance,
+                    resolved.Id,
+                    resolved.Version,
+                    resolved.Revision));
+            }
+        }
+
         var draft = new TrackPlaybackSettings
         {
             FilePath = track.Path,
@@ -943,6 +1003,7 @@ public sealed class VgmDatabase : IDisposable
             Banks = mergedBanks,
             CoreChoices = mergedCores,
             UsedChips = track.Chips.Select(c => (c.ChipId, c.Variant, c.Instance)).ToList(),
+            ResolvedCoreVersions = resolvedCoreVersions,
         };
 
         string currentHash = draft.ComputeAnalysisConfigHash();
@@ -1056,12 +1117,13 @@ public sealed class VgmDatabase : IDisposable
                 r.GetDouble(o + 23),
                 r.GetDouble(o + 24),
                 (ulong)r.GetInt64(o + 25),
-                r.GetString(o + 26));
+                r.GetString(o + 26),
+                r.IsDBNull(o + 27) ? string.Empty : r.GetString(o + 27));
         }
 
-        if (!r.IsDBNull(o + 27))
+        if (!r.IsDBNull(o + 28))
         {
-            rec.Override = JsonSerializer.Deserialize<TrackOverrideRecord>(r.GetString(o + 27), JsonOpts);
+            rec.Override = JsonSerializer.Deserialize<TrackOverrideRecord>(r.GetString(o + 28), JsonOpts);
         }
 
         return rec;

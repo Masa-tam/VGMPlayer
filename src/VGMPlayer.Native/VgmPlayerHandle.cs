@@ -12,6 +12,7 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
 {
     private readonly VgmPlayLibrary _lib;
     private IntPtr _handle;
+    private GCHandle _observerHandle;
     private bool _disposed;
 
     public VgmPlayerHandle(VgmPlayLibrary? library = null)
@@ -343,6 +344,108 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         Check((VgmStatus)_lib.Api->Control(_handle, rawKey, (uint)field, value), "control");
     }
 
+    public bool TryGetVoiceCount(VgmChipKey key, out uint count)
+    {
+        ThrowIfDisposed();
+        uint rawCount = 0;
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var status = (VgmStatus)_lib.Api->VoiceCount(_handle, rawKey, &rawCount);
+        if (status == VgmStatus.Unsupported)
+        {
+            count = 0;
+            return false;
+        }
+        Check(status, "voice_count");
+        count = rawCount;
+        return true;
+    }
+
+    public IReadOnlyList<VgmVoiceInfo> GetVoices(VgmChipKey key)
+    {
+        ThrowIfDisposed();
+        if (!TryGetVoiceCount(key, out uint count) || count == 0)
+            return [];
+
+        var list = new List<VgmVoiceInfo>((int)Math.Min(count, 64));
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        for (uint i = 0; i < count; i++)
+        {
+            var raw = new VgmPlayerVoice { StructSize = (uint)sizeof(VgmPlayerVoice) };
+            Check((VgmStatus)_lib.Api->Voice(_handle, rawKey, i, &raw), "voice");
+            list.Add(new VgmVoiceInfo(
+                raw.Id,
+                (VgmVoiceKind)raw.Kind,
+                raw.Group,
+                (VgmVoiceCaps)raw.Capabilities,
+                raw.Mute != 0,
+                raw.Solo != 0,
+                Marshal.PtrToStringUTF8(raw.Name) ?? $"Voice {raw.Id}"));
+        }
+        return list;
+    }
+
+    public bool TryGetVoiceState(VgmChipKey key, uint voiceId, out VgmVoiceState state)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var raw = new VgmVoiceStateV1 { StructSize = (uint)sizeof(VgmVoiceStateV1) };
+        var status = (VgmStatus)_lib.Api->VoiceState(_handle, rawKey, voiceId, &raw);
+        if (status != VgmStatus.Ok)
+        {
+            state = new VgmVoiceState(VgmVoiceValidFields.None, 0, 0, VgmVoiceKind.Tone, false, false, 0, 0, 0, 0, 0);
+            return false;
+        }
+
+        state = new VgmVoiceState(
+            (VgmVoiceValidFields)raw.ValidFields,
+            raw.Time.Tick,
+            raw.Time.Frac,
+            (VgmVoiceKind)raw.Kind,
+            raw.Active != 0,
+            raw.KeyOn != 0,
+            raw.Instrument,
+            raw.FrequencyHz,
+            raw.SamplePosition,
+            raw.PanMask,
+            raw.Level);
+        return true;
+    }
+
+    public void SetVoiceControl(VgmChipKey key, uint voiceId, VgmControlField field, bool enabled)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        Check((VgmStatus)_lib.Api->VoiceControl(_handle, rawKey, voiceId, (uint)field, enabled ? 1u : 0u), "voice_control");
+    }
+
+    public void SetObserver(Action<VgmObservedEvent>? callback)
+    {
+        ThrowIfDisposed();
+        if (callback is null)
+        {
+            Check((VgmStatus)_lib.Api->Observe(_handle, null, IntPtr.Zero), "observe");
+            if (_observerHandle.IsAllocated)
+                _observerHandle.Free();
+            return;
+        }
+
+        var newHandle = GCHandle.Alloc(callback);
+        try
+        {
+            Check((VgmStatus)_lib.Api->Observe(_handle, &ObserverCallback, GCHandle.ToIntPtr(newHandle)), "observe");
+            var oldHandle = _observerHandle;
+            _observerHandle = newHandle;
+            if (oldHandle.IsAllocated)
+                oldHandle.Free();
+        }
+        catch
+        {
+            if (newHandle.IsAllocated)
+                newHandle.Free();
+            throw;
+        }
+    }
+
     public void WriteWav(VgmWavFormat format, Stream destination)
     {
         ThrowIfDisposed();
@@ -397,6 +500,8 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
             _lib.Api->Destroy(_handle);
             _handle = IntPtr.Zero;
         }
+        if (_observerHandle.IsAllocated)
+            _observerHandle.Free();
     }
 
     private void Check(VgmStatus status, string operation)
@@ -436,6 +541,35 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
     {
         public Stream Stream { get; } = stream;
         public Exception? Exception { get; set; }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void ObserverCallback(IntPtr user, VgmPlayerEvent* ev)
+    {
+        try
+        {
+            if (ev == null || user == IntPtr.Zero)
+                return;
+
+            var handle = GCHandle.FromIntPtr(user);
+            if (handle.Target is not Action<VgmObservedEvent> callback)
+                return;
+
+            bool isWrite = ev->Write != IntPtr.Zero;
+            bool isMemory = ev->Memory != IntPtr.Zero;
+            callback(new VgmObservedEvent(
+                ev->Replay != 0,
+                ev->Stream != 0,
+                ev->Variant,
+                new VgmChipKey(ev->Key.Chip, ev->Key.Instance),
+                isWrite,
+                isMemory,
+                !isWrite && !isMemory));
+        }
+        catch
+        {
+            // Never allow exceptions to escape across native ABI boundary.
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]

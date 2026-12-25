@@ -66,6 +66,39 @@ public enum VgmSelection : uint
     ConfigChip = 4,
 }
 
+[Flags]
+public enum VgmVoiceCaps : uint
+{
+    None = 0,
+    Mute = 1,
+    State = 2,
+}
+
+public enum VgmVoiceKind : uint
+{
+    Tone = 1,
+    Noise = 2,
+    Fm = 3,
+    Rhythm = 4,
+    Pulse = 5,
+    Triangle = 6,
+    Dmc = 7,
+    Wave = 8,
+}
+
+[Flags]
+public enum VgmVoiceValidFields : uint
+{
+    None = 0,
+    Active = 1,
+    KeyOn = 2,
+    Frequency = 4,
+    Pan = 8,
+    Instrument = 16,
+    Position = 32,
+    Level = 64,
+}
+
 public enum VgmChipId : uint
 {
     Sn76489 = 0x00,

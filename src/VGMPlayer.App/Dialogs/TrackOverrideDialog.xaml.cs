@@ -47,6 +47,8 @@ public partial class TrackOverrideDialog : Window
         meta.AppendLine($"ゲーム: {track.DisplayGame}    システム: {track.DisplaySystem}");
         meta.AppendLine($"作曲者: {track.DisplayAuthor}    日付: {track.ReleaseDate}");
         meta.AppendLine($"LUFS: {track.LufsText}    作成者: {track.Creator}");
+        if (!string.IsNullOrWhiteSpace(track.AnalyzedCoresSummary))
+            meta.AppendLine($"解析コア: {track.AnalyzedCoresSummary}");
         if (!string.IsNullOrWhiteSpace(track.Notes))
             meta.AppendLine($"注記: {track.Notes}");
         MetaText.Text = meta.ToString().TrimEnd();

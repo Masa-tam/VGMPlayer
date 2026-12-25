@@ -76,6 +76,19 @@ public partial class TrackOverrideDialog : Window
             player.AddStandard();
             player.Probe(data, settings.ParseMode, limits);
             var info = player.GetInfo();
+            var volSb = new StringBuilder();
+            for (ulong i = 0; i < info.ChipCount; i++)
+            {
+                var ch = player.GetChip(i);
+                var vol = player.GetVolume(i);
+                string ssgPart = vol.HasSsg
+                    ? $", SSG ×{vol.EffectiveSsg:0.###}" + (vol.Ssg != vol.EffectiveSsg / Math.Max(1e-9, vol.Master) ? " (補正済)" : string.Empty)
+                    : string.Empty;
+                volSb.AppendLine($"• {ch.DisplayName} #{ch.Key.Instance}  ({ch.ClockHz:N0} Hz, ID=0x{ch.Key.Chip:X2}, Var={ch.Variant}) [Main ×{vol.EffectiveMain:0.###}{ssgPart}]");
+            }
+            if (volSb.Length > 0)
+                ChipsBox.Text = volSb.ToString().TrimEnd();
+
             var plan = LoopOptionsBuilder.Build(info, headerLoop, settings, limits, defaults);
             ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
             ExternalBankLoader.ApplyTo(player, plan.OpenConfig, settings.Banks);

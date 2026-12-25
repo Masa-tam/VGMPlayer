@@ -209,6 +209,124 @@ public struct VgmPlayerEvent
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerVolume
+{
+    public uint StructSize;
+    public uint RawModifier;
+    public int Modifier;
+    public uint MainMode;
+    public uint SsgMode;
+    public uint HasSsg;
+    public double Master;
+    public double Main;
+    public double Ssg;
+    public double BuiltinSsg;
+    public double EffectiveMain;
+    public double EffectiveSsg;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerPitch
+{
+    public uint StructSize;
+    public uint Midi;
+    public int Octave;
+    public fixed byte Name[4];
+    public double Cents;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerSampleKey
+{
+    public uint StructSize;
+    public uint Schema;
+    public uint Format;
+    public uint DecoderVersion;
+    public ulong SampleCount;
+    public fixed byte Sha256[32];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPcmVoiceStateV1
+{
+    public uint StructSize;
+    public uint ValidFields;
+    public uint VoiceId;
+    public uint Format;
+    public VgmVoiceStateV1 Voice;
+    public ulong Trigger;
+    public ulong Material;
+    public double Speed;
+    public ulong Start;
+    public ulong End;
+    public ulong Loop;
+    public ulong Origin;
+    public ulong Length;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerPcmState
+{
+    public uint StructSize;
+    public uint Reserved;
+    public VgmPlayerKeyRaw Key;
+    public IntPtr Owner;
+    public ulong Playback;
+    public VgmPcmVoiceStateV1 State;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerPcmDefinition
+{
+    public uint StructSize;
+    public uint Source;
+    public VgmPlayerSampleKey Key;
+    public ulong Start;
+    public ulong Loop;
+    public uint HasLoop;
+    public uint Reserved;
+    public double CyclesPerSample;
+    public uint HasPitch;
+    public uint AnalysisVersion;
+    public ulong AnalysisOffset;
+    public ulong AnalysisCount;
+    public uint HasPeriodicity;
+    public uint HasConfidence;
+    public double Periodicity;
+    public double Confidence;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerPcmPitch
+{
+    public uint StructSize;
+    public uint Source;
+    public uint HasNote;
+    public uint HasFrequency;
+    public double FrequencyHz;
+    public VgmPlayerPitch Note;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerPcmApiV1
+{
+    public uint StructSize;
+    public uint Major;
+    public uint Minor;
+    public uint Reserved;
+    public delegate* unmanaged[Cdecl]<uint, short*, ulong, VgmPlayerSampleKey*, int> IdentifyCopy;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, uint, VgmPlayerPcmState*, int> State;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerPcmState*, ulong, ulong, short*, ulong, ulong*, int> Copy;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerPcmState*, VgmPlayerSampleKey*, int> Identify;
+    public delegate* unmanaged[Cdecl]<IntPtr, delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerPcmState*, IntPtr, void>, IntPtr, int> Observe;
+    public delegate* unmanaged[Cdecl]<VgmPlayerSampleKey*, double, VgmPlayerSampleKey*, double, double*, int> Relative;
+    public delegate* unmanaged[Cdecl]<VgmPlayerSampleKey*, VgmPcmVoiceStateV1*, double, double, VgmPlayerPcmDefinition*, int> DefineReference;
+    public delegate* unmanaged[Cdecl]<VgmPlayerSampleKey*, VgmPcmVoiceStateV1*, double, VgmPlayerPcmDefinition*, int> DefineCycles;
+    public delegate* unmanaged[Cdecl]<VgmPlayerSampleKey*, VgmPcmVoiceStateV1*, VgmPlayerPcmDefinition*, double, VgmPlayerPcmPitch*, int> Resolve;
+    public delegate* unmanaged[Cdecl]<VgmPcmVoiceStateV1*, short*, ulong, VgmPlayerPcmDefinition*, int> Analyze;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct VgmPlayerApiV1
 {
     public uint StructSize;
@@ -243,4 +361,7 @@ public unsafe struct VgmPlayerApiV1
     public delegate* unmanaged[Cdecl]<IntPtr, ulong> WarningCount;
     public delegate* unmanaged[Cdecl]<IntPtr, ulong, VgmPlayerDiagnostic*, int> Warning;
     public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerDiagnostic*, int> LastError;
+    public delegate* unmanaged[Cdecl]<IntPtr, ulong, VgmPlayerVolume*, int> Volume;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmVoiceStateV1*, double, VgmPlayerPitch*, int> Pitch;
+    public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPcmApiV1*> Pcm;
 }

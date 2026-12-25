@@ -411,6 +411,149 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         return true;
     }
 
+    public bool TryGetVoiceStateWithPitch(
+        VgmChipKey key,
+        uint voiceId,
+        double a4Hz,
+        out VgmVoiceState state,
+        out VgmPitchInfo? pitch)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var raw = new VgmVoiceStateV1 { StructSize = (uint)sizeof(VgmVoiceStateV1) };
+        var status = (VgmStatus)_lib.Api->VoiceState(_handle, rawKey, voiceId, &raw);
+        if (status != VgmStatus.Ok)
+        {
+            state = new VgmVoiceState(VgmVoiceValidFields.None, 0, 0, VgmVoiceKind.Tone, false, false, 0, 0, 0, 0, 0);
+            pitch = null;
+            return false;
+        }
+
+        state = new VgmVoiceState(
+            (VgmVoiceValidFields)raw.ValidFields,
+            raw.Time.Tick,
+            raw.Time.Frac,
+            (VgmVoiceKind)raw.Kind,
+            raw.Active != 0,
+            raw.KeyOn != 0,
+            raw.Instrument,
+            raw.FrequencyHz,
+            raw.SamplePosition,
+            raw.PanMask,
+            raw.Level);
+
+        pitch = null;
+        if (state.ValidFields.HasFlag(VgmVoiceValidFields.Frequency) &&
+            double.IsFinite(state.FrequencyHz) &&
+            state.FrequencyHz > 0.0)
+        {
+            var rawPitch = new VgmPlayerPitch { StructSize = (uint)sizeof(VgmPlayerPitch) };
+            if ((VgmStatus)_lib.Api->Pitch(_handle, &raw, a4Hz, &rawPitch) == VgmStatus.Ok)
+                pitch = VgmPcmApi.ConvertPitch(rawPitch);
+        }
+
+        return true;
+    }
+
+    public bool TryComputePitch(VgmVoiceState state, double a4Hz, out VgmPitchInfo pitch)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmVoiceStateV1
+        {
+            StructSize = (uint)sizeof(VgmVoiceStateV1),
+            ValidFields = (uint)state.ValidFields,
+            Time = new VgmTimeV1 { Tick = state.TimeTick, Frac = state.TimeFrac },
+            Kind = (uint)state.Kind,
+            Active = state.Active ? 1u : 0u,
+            KeyOn = state.KeyOn ? 1u : 0u,
+            Instrument = state.Instrument,
+            FrequencyHz = state.FrequencyHz,
+            SamplePosition = state.SamplePosition,
+            PanMask = state.PanMask,
+            Level = state.Level,
+        };
+        var rawPitch = new VgmPlayerPitch { StructSize = (uint)sizeof(VgmPlayerPitch) };
+        if ((VgmStatus)_lib.Api->Pitch(_handle, &raw, a4Hz, &rawPitch) == VgmStatus.Ok)
+        {
+            pitch = VgmPcmApi.ConvertPitch(rawPitch);
+            return true;
+        }
+        pitch = new VgmPitchInfo(0, 0, string.Empty, 0.0);
+        return false;
+    }
+
+    public VgmVolumeInfo GetVolume(ulong chipIndex)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerVolume { StructSize = (uint)sizeof(VgmPlayerVolume) };
+        Check((VgmStatus)_lib.Api->Volume(_handle, chipIndex, &raw), "volume");
+        return new VgmVolumeInfo(
+            raw.RawModifier,
+            raw.Modifier,
+            (VgmVolumeMode)raw.MainMode,
+            (VgmVolumeMode)raw.SsgMode,
+            raw.HasSsg != 0,
+            raw.Master,
+            raw.Main,
+            raw.Ssg,
+            raw.BuiltinSsg,
+            raw.EffectiveMain,
+            raw.EffectiveSsg);
+    }
+
+    public bool TryGetPcmState(VgmChipKey key, uint voiceId, out VgmPlayerPcmState ticket)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var raw = new VgmPlayerPcmState
+        {
+            StructSize = (uint)sizeof(VgmPlayerPcmState),
+            State = new VgmPcmVoiceStateV1
+            {
+                StructSize = (uint)sizeof(VgmPcmVoiceStateV1),
+                Voice = new VgmVoiceStateV1 { StructSize = (uint)sizeof(VgmVoiceStateV1) },
+            },
+        };
+        var status = (VgmStatus)_lib.PcmApi->State(_handle, rawKey, voiceId, &raw);
+        if (status != VgmStatus.Ok)
+        {
+            ticket = default;
+            return false;
+        }
+        ticket = raw;
+        return true;
+    }
+
+    public bool TryIdentifyPcm(in VgmPlayerPcmState ticket, out VgmSampleKey key)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerSampleKey { StructSize = (uint)sizeof(VgmPlayerSampleKey) };
+        fixed (VgmPlayerPcmState* pTicket = &ticket)
+        {
+            var status = (VgmStatus)_lib.PcmApi->Identify(_handle, pTicket, &rawKey);
+            if (status != VgmStatus.Ok)
+            {
+                key = new VgmSampleKey(0, VgmPcmFormat.Signed8, 0, 0, string.Empty);
+                return false;
+            }
+        }
+        key = VgmPcmApi.ConvertSampleKey(rawKey);
+        return true;
+    }
+
+    public bool TryCopyPcmSamples(in VgmPlayerPcmState ticket, ulong offset, Span<short> dst, out ulong needed)
+    {
+        ThrowIfDisposed();
+        ulong req = 0;
+        fixed (VgmPlayerPcmState* pTicket = &ticket)
+        fixed (short* pDst = dst)
+        {
+            var status = (VgmStatus)_lib.PcmApi->Copy(_handle, pTicket, offset, (ulong)dst.Length, pDst, (ulong)dst.Length, &req);
+            needed = req;
+            return status == VgmStatus.Ok;
+        }
+    }
+
     public void SetVoiceControl(VgmChipKey key, uint voiceId, VgmControlField field, bool enabled)
     {
         ThrowIfDisposed();

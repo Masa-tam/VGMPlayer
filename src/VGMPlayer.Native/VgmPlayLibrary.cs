@@ -9,12 +9,14 @@ public sealed unsafe class VgmPlayLibrary
 
     public IntPtr Handle { get; }
     internal VgmPlayerApiV1* Api { get; }
+    internal VgmPlayerPcmApiV1* PcmApi { get; }
     public string LoadedPath { get; }
 
-    private VgmPlayLibrary(IntPtr handle, VgmPlayerApiV1* api, string loadedPath)
+    private VgmPlayLibrary(IntPtr handle, VgmPlayerApiV1* api, VgmPlayerPcmApiV1* pcmApi, string loadedPath)
     {
         Handle = handle;
         Api = api;
+        PcmApi = pcmApi;
         LoadedPath = loadedPath;
     }
 
@@ -44,7 +46,17 @@ public sealed unsafe class VgmPlayLibrary
                         $"Incompatible vgmplay.dll ABI: got {api->Major}.{api->Minor} (size {api->StructSize}), expected {VgmConstants.PlayerMajor}.{VgmConstants.PlayerMinor} (size >= {sizeof(VgmPlayerApiV1)}).");
                 }
 
-                _instance = new VgmPlayLibrary(handle, api, candidate);
+                VgmPlayerPcmApiV1* pcmApi = api->Pcm(VgmConstants.PcmApiMajor, VgmConstants.PcmApiMinor);
+                if (pcmApi == null ||
+                    pcmApi->Major != VgmConstants.PcmApiMajor ||
+                    pcmApi->Minor != VgmConstants.PcmApiMinor ||
+                    pcmApi->StructSize < (uint)sizeof(VgmPlayerPcmApiV1))
+                {
+                    throw new InvalidOperationException(
+                        $"Incompatible vgmplay.dll PCM API: expected {VgmConstants.PcmApiMajor}.{VgmConstants.PcmApiMinor} (size >= {sizeof(VgmPlayerPcmApiV1)}).");
+                }
+
+                _instance = new VgmPlayLibrary(handle, api, pcmApi, candidate);
                 return _instance;
             }
             catch

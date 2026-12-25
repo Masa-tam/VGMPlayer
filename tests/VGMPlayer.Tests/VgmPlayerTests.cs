@@ -36,11 +36,19 @@ public sealed class VgmPlayerTests : IDisposable
     {
         var lib = VgmPlayLibrary.Load();
         Assert.NotEqual(IntPtr.Zero, lib.Handle);
-        Assert.Equal(248, sizeof(VgmPlayerApiV1));
+        Assert.Equal(272, sizeof(VgmPlayerApiV1));
         Assert.Equal(72, sizeof(VgmPlayerLimits));
         Assert.Equal(144, sizeof(VgmPlayerOptions));
         Assert.Equal(128, sizeof(VgmPlayerInfo));
         Assert.Equal(32, sizeof(VgmPlayerChip));
+        Assert.Equal(72, sizeof(VgmPlayerVolume));
+        Assert.Equal(24, sizeof(VgmPlayerPitch));
+        Assert.Equal(56, sizeof(VgmPlayerSampleKey));
+        Assert.Equal(144, sizeof(VgmPcmVoiceStateV1));
+        Assert.Equal(176, sizeof(VgmPlayerPcmState));
+        Assert.Equal(144, sizeof(VgmPlayerPcmDefinition));
+        Assert.Equal(48, sizeof(VgmPlayerPcmPitch));
+        Assert.Equal(96, sizeof(VgmPlayerPcmApiV1));
         Assert.Equal(56, sizeof(VgmPlayerCore));
         Assert.Equal(128, sizeof(VgmPlayerTrack));
         Assert.Equal(80, sizeof(VgmPlayerPosition));
@@ -568,9 +576,9 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.NotNull(opna);
         Assert.NotNull(psg);
         Assert.Equal("ymfm.opn", opn!.Id);
-        Assert.Equal("1.0.1", opn.Version);
+        Assert.Equal("1.1.0", opn.Version);
         Assert.Equal("ymfm.opna", opna!.Id);
-        Assert.Equal("1.0.1", opna.Version);
+        Assert.Equal("1.1.0", opna.Version);
         Assert.Equal("emu76489", psg!.Id);
         Assert.Equal("1.0.0", psg.Version);
 
@@ -657,8 +665,118 @@ public sealed class VgmPlayerTests : IDisposable
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(2L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(3L, Convert.ToInt64(cmd.ExecuteScalar()));
+
+            using var tbl = conn.CreateCommand();
+            tbl.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='pcm_pitch_cache';";
+            Assert.Equal("pcm_pitch_cache", Convert.ToString(tbl.ExecuteScalar()));
         }
+    }
+
+    [Fact]
+    public void NativeLibrary_110_VolumePitchAndExpandedVoices_Work()
+    {
+        byte[] ym2203Vgm = BuildTestYm2203Vgm();
+        using var player = new VgmPlayerHandle();
+        player.AddStandard();
+        player.Probe(ym2203Vgm, VgmParseMode.Compat);
+
+        var vol = player.GetVolume(0);
+        Assert.True(vol.HasSsg);
+        Assert.Equal(1.0, vol.EffectiveMain, precision: 6);
+        Assert.Equal(0.5, vol.EffectiveSsg, precision: 6); // Compat adjusts YM2203 SSG to 50% of main
+
+        var testState = new VgmVoiceState(
+            VgmVoiceValidFields.Frequency, 0, 0, VgmVoiceKind.Tone, true, true, 0, 440.0, 0, 0, 0);
+        Assert.True(player.TryComputePitch(testState, 440.0, out var a4));
+        Assert.Equal(69u, a4.Midi);
+        Assert.Equal(4, a4.Octave);
+        Assert.Equal("A", a4.Name);
+        Assert.InRange(a4.Cents, -0.01, 0.01);
+
+        var c4State = testState with { FrequencyHz = 261.6255653005986 };
+        Assert.True(player.TryComputePitch(c4State, 440.0, out var c4));
+        Assert.Equal(60u, c4.Midi);
+        Assert.Equal(4, c4.Octave);
+        Assert.Equal("C", c4.Name);
+
+        player.Open();
+        var tracks = player.GetTracks();
+        Assert.Single(tracks);
+        var voices = player.GetVoices(tracks[0].Key);
+        Assert.Equal(6, voices.Count); // FM 1..3 + SSG A..C
+        Assert.All(voices, v => Assert.False(v.Capabilities.HasFlag(VgmVoiceCaps.Mute)));
+        Assert.All(voices, v => Assert.True(v.Capabilities.HasFlag(VgmVoiceCaps.State)));
+    }
+
+    [Fact]
+    public void PcmPitchService_AnalyzesCachesPersistsAndPrioritizesManualOverride()
+    {
+        string dbPath = Path.Combine(_tempDir, "pcm_cache.db");
+        using var db = new VgmDatabase(dbPath);
+        using var service = new PcmPitchService(db);
+
+        // Synthetic 16 kHz sawtooth at 400 Hz (period = 40 samples)
+        short[] tone = new short[320];
+        for (int i = 0; i < tone.Length; i++)
+            tone[i] = (short)(256 * (i % 40));
+        short[] silent = new short[320];
+
+        var state = new VgmPcmVoiceStateV1
+        {
+            ValidFields = (uint)(VgmPcmValidFields.Start | VgmPcmValidFields.End | VgmPcmValidFields.Complete | VgmPcmValidFields.Range | VgmPcmValidFields.Speed),
+            Format = (uint)VgmPcmFormat.Signed8,
+            Length = 320,
+            End = 320,
+            Speed = 16000.0,
+        };
+
+        var toneKey = VgmPcmApi.IdentifyCopy(VgmPcmFormat.Signed8, tone);
+        var silentKey = VgmPcmApi.IdentifyCopy(VgmPcmFormat.Signed8, silent);
+
+        string toneCacheKey = VgmPcmApi.BuildCacheKey(toneKey, 0, false, 0);
+        string silentCacheKey = VgmPcmApi.BuildCacheKey(silentKey, 0, false, 0);
+
+        Assert.True(service.EnqueueAnalysis(toneCacheKey, toneKey, state, tone));
+        Assert.True(service.EnqueueAnalysis(silentCacheKey, silentKey, state, silent));
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline &&
+               (!service.TryGetEntry(toneCacheKey, out _) || !service.TryGetEntry(silentCacheKey, out _)))
+        {
+            Thread.Sleep(25);
+        }
+
+        Assert.True(service.TryResolveCached(toneKey, state, 440.0, out var resolved, out bool isManual, out var periodicity, out bool hasEntry, out _));
+        Assert.True(hasEntry);
+        Assert.False(isManual);
+        Assert.True(resolved.HasFrequency);
+        Assert.InRange(resolved.FrequencyHz, 390.0, 410.0);
+        Assert.NotNull(periodicity);
+
+        // Silent sample is cached with HasPitch = false (no repeated re-analysis)
+        Assert.False(service.TryResolveCached(silentKey, state, 440.0, out _, out _, out _, out bool silentHasEntry, out _));
+        Assert.True(silentHasEntry);
+
+        // Manual override takes priority and persists across restart
+        Assert.True(PcmPitchService.TryParseNoteOrHz("A4", 440.0, out double a4Hz));
+        Assert.Equal(440.0, a4Hz, precision: 4);
+        Assert.True(PcmPitchService.TryParseNoteOrHz("C#4", 440.0, out double cs4Hz));
+        Assert.InRange(cs4Hz, 276.0, 278.0);
+        service.SetManualPitch(toneCacheKey, toneKey, 0, false, 0, 440.0, 16000.0);
+
+        using var service2 = new PcmPitchService(db);
+        Assert.True(service2.TryResolveCached(toneKey, state, 440.0, out var manualPitch, out bool isManual2, out _, out _, out _));
+        Assert.True(isManual2);
+        Assert.Equal(440.0, manualPitch.FrequencyHz, precision: 4);
+        Assert.Equal("A", manualPitch.Note!.Name);
+        Assert.Equal(4, manualPitch.Note.Octave);
+
+        // Clearing manual override falls back to cached automatic estimate
+        service2.ClearManualPitch(toneCacheKey);
+        Assert.True(service2.TryResolveCached(toneKey, state, 440.0, out var fallbackPitch, out bool isManual3, out _, out _, out _));
+        Assert.False(isManual3);
+        Assert.InRange(fallbackPitch.FrequencyHz, 390.0, 410.0);
     }
 
     [Fact]
@@ -1241,5 +1359,27 @@ public sealed class VgmPlayerTests : IDisposable
         var meter = new LoudnessMeter(sampleRate);
         meter.Process(samples, floatCount / 2, trackIntegrated: true);
         return meter.FinalizeIntegrated();
+    }
+
+    private static byte[] BuildTestYm2203Vgm()
+    {
+        byte[] data = [
+            0x55, 0x07, 0x38, // SSG enable tones A/B/C
+            0x55, 0x00, 0x80, // SSG tone A period
+            0x55, 0x01, 0x00,
+            0x55, 0x08, 0x0F, // SSG vol A max
+            0x61, 0x44, 0xAC, // wait 44100 samples
+            0x66
+        ];
+
+        byte[] vgm = new byte[0x80 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000160u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x44, 4), 3993600u); // YM2203 clock
+        data.CopyTo(vgm, 0x80);
+        return vgm;
     }
 }

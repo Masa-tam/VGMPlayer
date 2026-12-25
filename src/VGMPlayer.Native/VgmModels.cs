@@ -115,6 +115,55 @@ public readonly record struct VgmObservedEvent(
     bool IsMemory,
     bool IsReset);
 
+public sealed record VgmVolumeInfo(
+    uint RawModifier,
+    int Modifier,
+    VgmVolumeMode MainMode,
+    VgmVolumeMode SsgMode,
+    bool HasSsg,
+    double Master,
+    double Main,
+    double Ssg,
+    double BuiltinSsg,
+    double EffectiveMain,
+    double EffectiveSsg);
+
+public sealed record VgmPitchInfo(
+    uint Midi,
+    int Octave,
+    string Name,
+    double Cents);
+
+public sealed record VgmSampleKey(
+    uint Schema,
+    VgmPcmFormat Format,
+    uint DecoderVersion,
+    ulong SampleCount,
+    string Sha256Hex);
+
+public sealed record VgmPcmDefinitionInfo(
+    VgmPcmSource Source,
+    VgmSampleKey Key,
+    ulong Start,
+    ulong Loop,
+    bool HasLoop,
+    double CyclesPerSample,
+    bool HasPitch,
+    uint AnalysisVersion,
+    ulong AnalysisOffset,
+    ulong AnalysisCount,
+    bool HasPeriodicity,
+    double Periodicity,
+    bool HasConfidence,
+    double Confidence);
+
+public sealed record VgmPcmPitchInfo(
+    VgmPcmSource Source,
+    bool HasNote,
+    bool HasFrequency,
+    double FrequencyHz,
+    VgmPitchInfo? Note);
+
 public sealed class VgmLimitsConfig
 {
     public ulong Input { get; set; }

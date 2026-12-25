@@ -5,9 +5,9 @@ using VGMPlayer.Native;
 
 namespace VGMPlayer.Data;
 
-public sealed class VgmDatabase : IDisposable
+public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
 {
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 3;
     private readonly string _connectionString;
     private readonly object _sync = new();
 
@@ -145,6 +145,30 @@ public sealed class VgmDatabase : IDisposable
                     key TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS pcm_pitch_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    schema_ver INTEGER NOT NULL,
+                    format INTEGER NOT NULL,
+                    decoder_ver INTEGER NOT NULL,
+                    sample_count INTEGER NOT NULL,
+                    sha256_hex TEXT NOT NULL,
+                    rel_start INTEGER NOT NULL,
+                    has_loop INTEGER NOT NULL,
+                    rel_loop INTEGER NOT NULL,
+                    source INTEGER NOT NULL,
+                    analysis_ver INTEGER NOT NULL,
+                    analysis_offset INTEGER NOT NULL,
+                    analysis_count INTEGER NOT NULL,
+                    has_pitch INTEGER NOT NULL,
+                    cycles_per_sample REAL NOT NULL,
+                    has_periodicity INTEGER NOT NULL,
+                    periodicity REAL NOT NULL,
+                    manual_cycles REAL,
+                    manual_ref_hz REAL,
+                    manual_ref_speed REAL,
+                    updated_at TEXT NOT NULL
+                );
                 """;
             cmd.ExecuteNonQuery();
 
@@ -162,7 +186,7 @@ public sealed class VgmDatabase : IDisposable
             schemaVersion = Convert.ToInt32(verCmd.ExecuteScalar() ?? 0);
         }
 
-        if (schemaVersion < CurrentSchemaVersion)
+        if (schemaVersion < 2)
         {
             bool hasCoresJson = false;
             using (var infoCmd = conn.CreateCommand())
@@ -185,7 +209,10 @@ public sealed class VgmDatabase : IDisposable
                 alter.CommandText = "ALTER TABLE track_analysis ADD COLUMN cores_json TEXT NOT NULL DEFAULT '';";
                 alter.ExecuteNonQuery();
             }
+        }
 
+        if (schemaVersion < CurrentSchemaVersion)
+        {
             using var setVer = conn.CreateCommand();
             setVer.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
             setVer.ExecuteNonQuery();
@@ -1122,6 +1149,109 @@ public sealed class VgmDatabase : IDisposable
                 continue;
             }
             track.AnalysisStale = !IsAnalysisValid(track, app);
+        }
+    }
+
+    public IReadOnlyList<PcmPitchCacheEntry> LoadAllPcmPitchEntries()
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT cache_key, schema_ver, format, decoder_ver, sample_count, sha256_hex,
+                       rel_start, has_loop, rel_loop, source, analysis_ver, analysis_offset, analysis_count,
+                       has_pitch, cycles_per_sample, has_periodicity, periodicity,
+                       manual_cycles, manual_ref_hz, manual_ref_speed, updated_at
+                FROM pcm_pitch_cache;
+                """;
+            var list = new List<PcmPitchCacheEntry>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var sampleKey = new VgmSampleKey(
+                    (uint)r.GetInt64(1),
+                    (VgmPcmFormat)r.GetInt64(2),
+                    (uint)r.GetInt64(3),
+                    (ulong)r.GetInt64(4),
+                    r.GetString(5));
+                list.Add(new PcmPitchCacheEntry(
+                    r.GetString(0),
+                    sampleKey,
+                    (ulong)r.GetInt64(6),
+                    r.GetInt32(7) != 0,
+                    (ulong)r.GetInt64(8),
+                    (VgmPcmSource)r.GetInt64(9),
+                    (uint)r.GetInt64(10),
+                    (ulong)r.GetInt64(11),
+                    (ulong)r.GetInt64(12),
+                    r.GetInt32(13) != 0,
+                    r.GetDouble(14),
+                    r.GetInt32(15) != 0,
+                    r.GetDouble(16),
+                    r.IsDBNull(17) ? null : r.GetDouble(17),
+                    r.IsDBNull(18) ? null : r.GetDouble(18),
+                    r.IsDBNull(19) ? null : r.GetDouble(19),
+                    r.GetString(20)));
+            }
+            return list;
+        }
+    }
+
+    public void SavePcmPitchEntry(PcmPitchCacheEntry entry)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO pcm_pitch_cache (
+                    cache_key, schema_ver, format, decoder_ver, sample_count, sha256_hex,
+                    rel_start, has_loop, rel_loop, source, analysis_ver, analysis_offset, analysis_count,
+                    has_pitch, cycles_per_sample, has_periodicity, periodicity,
+                    manual_cycles, manual_ref_hz, manual_ref_speed, updated_at
+                ) VALUES (
+                    $key, $schema, $fmt, $dec, $cnt, $sha,
+                    $start, $hloop, $loop, $src, $aver, $aoff, $acnt,
+                    $hpitch, $cps, $hper, $per,
+                    $mcps, $mhz, $mspd, $at
+                )
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    source = excluded.source,
+                    analysis_ver = excluded.analysis_ver,
+                    analysis_offset = excluded.analysis_offset,
+                    analysis_count = excluded.analysis_count,
+                    has_pitch = excluded.has_pitch,
+                    cycles_per_sample = excluded.cycles_per_sample,
+                    has_periodicity = excluded.has_periodicity,
+                    periodicity = excluded.periodicity,
+                    manual_cycles = excluded.manual_cycles,
+                    manual_ref_hz = excluded.manual_ref_hz,
+                    manual_ref_speed = excluded.manual_ref_speed,
+                    updated_at = excluded.updated_at;
+                """;
+            cmd.Parameters.AddWithValue("$key", entry.CacheKey);
+            cmd.Parameters.AddWithValue("$schema", (long)entry.SampleKey.Schema);
+            cmd.Parameters.AddWithValue("$fmt", (long)entry.SampleKey.Format);
+            cmd.Parameters.AddWithValue("$dec", (long)entry.SampleKey.DecoderVersion);
+            cmd.Parameters.AddWithValue("$cnt", (long)entry.SampleKey.SampleCount);
+            cmd.Parameters.AddWithValue("$sha", entry.SampleKey.Sha256Hex);
+            cmd.Parameters.AddWithValue("$start", (long)entry.RelStart);
+            cmd.Parameters.AddWithValue("$hloop", entry.HasLoop ? 1 : 0);
+            cmd.Parameters.AddWithValue("$loop", (long)entry.RelLoop);
+            cmd.Parameters.AddWithValue("$src", (long)entry.Source);
+            cmd.Parameters.AddWithValue("$aver", (long)entry.AnalysisVersion);
+            cmd.Parameters.AddWithValue("$aoff", (long)entry.AnalysisOffset);
+            cmd.Parameters.AddWithValue("$acnt", (long)entry.AnalysisCount);
+            cmd.Parameters.AddWithValue("$hpitch", entry.HasPitch ? 1 : 0);
+            cmd.Parameters.AddWithValue("$cps", double.IsFinite(entry.CyclesPerSample) ? entry.CyclesPerSample : 0.0);
+            cmd.Parameters.AddWithValue("$hper", entry.HasPeriodicity ? 1 : 0);
+            cmd.Parameters.AddWithValue("$per", double.IsFinite(entry.Periodicity) ? entry.Periodicity : 0.0);
+            cmd.Parameters.AddWithValue("$mcps", entry.ManualCyclesPerSample.HasValue ? entry.ManualCyclesPerSample.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("$mhz", entry.ManualRefHz.HasValue ? entry.ManualRefHz.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("$mspd", entry.ManualRefSpeed.HasValue ? entry.ManualRefSpeed.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("$at", entry.UpdatedAt);
+            cmd.ExecuteNonQuery();
         }
     }
 

@@ -21,6 +21,7 @@ public sealed class AppSettings
     public string Theme { get; set; } = "Dark";
     public bool MinimizeToTrayOnClose { get; set; }
     public bool ChipMixerShowWaveform { get; set; } = true;
+    public bool ChipMixerShowKeyboard { get; set; } = true;
     public VgmTapPoint ChipMixerTapPoint { get; set; } = VgmTapPoint.After;
     public string ActiveEqPresetName { get; set; } = "Flat";
     public bool EqEnabled { get; set; }
@@ -48,6 +49,7 @@ public sealed class AppSettings
         Theme = Theme,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
         ChipMixerShowWaveform = ChipMixerShowWaveform,
+        ChipMixerShowKeyboard = ChipMixerShowKeyboard,
         ChipMixerTapPoint = ChipMixerTapPoint,
         ActiveEqPresetName = ActiveEqPresetName,
         EqEnabled = EqEnabled,

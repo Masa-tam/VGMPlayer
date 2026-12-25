@@ -84,6 +84,43 @@ public enum VgmVoiceKind : uint
     Triangle = 6,
     Dmc = 7,
     Wave = 8,
+    Pcm = 9,
+}
+
+[Flags]
+public enum VgmVolumeMode : uint
+{
+    Default = 0,
+    Absolute = 1,
+    Relative = 2,
+}
+
+public enum VgmPcmFormat : uint
+{
+    Signed8 = 1,
+    C140Compressed = 2,
+    Asic219MuLaw = 3,
+    MultiPcm12 = 4,
+    RfSignMagnitude = 5,
+}
+
+[Flags]
+public enum VgmPcmValidFields : uint
+{
+    None = 0,
+    Speed = 1,
+    Start = 2,
+    End = 4,
+    Loop = 8,
+    Range = 16,
+    Complete = 32,
+}
+
+public enum VgmPcmSource : uint
+{
+    Reference = 1,
+    ExternalAnalysis = 2,
+    Autocorrelation = 3,
 }
 
 [Flags]
@@ -154,7 +191,9 @@ public enum VgmChipId : uint
 public static class VgmConstants
 {
     public const uint PlayerMajor = 1;
-    public const uint PlayerMinor = 0;
+    public const uint PlayerMinor = 2;
+    public const uint PcmApiMajor = 1;
+    public const uint PcmApiMinor = 0;
     public const uint AllInstances = uint.MaxValue;
     public const uint MaxChipId = (uint)VgmChipId.Ics2115;
 }

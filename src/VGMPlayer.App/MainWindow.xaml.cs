@@ -58,7 +58,29 @@ public partial class MainWindow : Window
 
     // Chip mixer UI cache keyed by track keys
     private string _chipMixerSignature = string.Empty;
-    private readonly Dictionary<VgmChipKey, (MiniLevelMeterControl Meter, Slider GainSlider, ToggleButton MuteBtn, ToggleButton SoloBtn, TextBlock GainText)> _chipRows = [];
+    private bool _suppressChipMixerEvents;
+    private readonly Dictionary<VgmChipKey, ChipRowUi> _chipRows = [];
+
+    private sealed class VoiceRowUi
+    {
+        public required Border Led { get; init; }
+        public required TextBlock FreqText { get; init; }
+        public required ProgressBar LevelBar { get; init; }
+        public required ToggleButton MuteBtn { get; init; }
+        public required ToggleButton SoloBtn { get; init; }
+    }
+
+    private sealed class ChipRowUi
+    {
+        public required ChipScopeMeterControl ScopeMeter { get; init; }
+        public required Border RegLed { get; init; }
+        public required Border DacLed { get; init; }
+        public required Slider GainSlider { get; init; }
+        public required ToggleButton MuteBtn { get; init; }
+        public required ToggleButton SoloBtn { get; init; }
+        public required TextBlock GainText { get; init; }
+        public Dictionary<uint, VoiceRowUi> Voices { get; } = [];
+    }
 
     public MainWindow()
     {
@@ -191,6 +213,18 @@ public partial class MainWindow : Window
         _engine.SetLoudnessSettings(_settings.LoudnessEnabled, _settings.TargetLufs, _settings.MaxBoostDb);
         _engine.SetMasterVolume(_settings.MasterVolume);
         _engine.SetEqConfiguration(_settings.ToEqConfiguration());
+        _engine.SetChipTapPoint(_settings.ChipMixerTapPoint);
+
+        _suppressChipMixerEvents = true;
+        try
+        {
+            ChipWaveToggle.IsChecked = _settings.ChipMixerShowWaveform;
+            ChipTapPointBtn.Content = _settings.ChipMixerTapPoint == VgmTapPoint.Before ? "BEFORE" : "AFTER";
+        }
+        finally
+        {
+            _suppressChipMixerEvents = false;
+        }
 
         LoudnessToggle.IsChecked = _settings.LoudnessEnabled;
         UpdateLoudnessModeButton();
@@ -356,7 +390,10 @@ public partial class MainWindow : Window
 
     private void UpdateChipMixer(VisualizerSnapshot snap)
     {
-        string sig = string.Join("|", snap.Chips.Select(c => $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}"));
+        UpdateChipBalanceStatusUi(snap.CurrentFilePath);
+
+        string sig = string.Join("|", snap.Chips.Select(c =>
+            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{c.Voices?.Count ?? 0}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}"));
         if (sig != _chipMixerSignature)
         {
             _chipMixerSignature = sig;
@@ -388,14 +425,19 @@ public partial class MainWindow : Window
 
                 var stack = new StackPanel();
                 var header = new DockPanel();
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(buttons, Dock.Right);
 
+                var regLed = CreateActivityBadge("REG");
+                var dacLed = CreateActivityBadge("DAC");
+                buttons.Children.Add(regLed);
+                buttons.Children.Add(dacLed);
+
                 var key = chip.Key;
-                var muteBtn = new ToggleButton { Content = "M", Width = 28, Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(0, 0, 4, 0), IsChecked = chip.Mute, ToolTip = "ミュート" };
-                var soloBtn = new ToggleButton { Content = "S", Width = 28, Padding = new Thickness(0, 1, 0, 1), IsChecked = chip.Solo, ToolTip = "ソロ" };
-                muteBtn.Click += (_, _) => _engine.SetChipMute(key, muteBtn.IsChecked == true);
-                soloBtn.Click += (_, _) => _engine.SetChipSolo(key, soloBtn.IsChecked == true);
+                var muteBtn = new ToggleButton { Content = "M", Width = 26, Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(4, 0, 3, 0), IsChecked = chip.Mute, ToolTip = "ミュート" };
+                var soloBtn = new ToggleButton { Content = "S", Width = 26, Padding = new Thickness(0, 1, 0, 1), IsChecked = chip.Solo, ToolTip = "ソロ" };
+                muteBtn.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetChipMute(key, muteBtn.IsChecked == true); };
+                soloBtn.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetChipSolo(key, soloBtn.IsChecked == true); };
                 buttons.Children.Add(muteBtn);
                 buttons.Children.Add(soloBtn);
 
@@ -406,44 +448,459 @@ public partial class MainWindow : Window
                     FontWeight = FontWeights.SemiBold,
                     FontSize = 12,
                 });
+                string rateText = FormatNativeRate(chip.RateNum, chip.RateDen);
+                string clockText = chip.ClockHz >= 1_000_000 ? $"{chip.ClockHz / 1_000_000.0:0.###} MHz" : $"{chip.ClockHz:N0} Hz";
                 titleStack.Children.Add(new TextBlock
                 {
-                    Text = $"{chip.CoreId} v{chip.CoreVersion}  ({chip.ClockHz:N0} Hz)",
-                    FontSize = 10,
+                    Text = $"{chip.CoreId} v{chip.CoreVersion} · {clockText} · {rateText} · {chip.Channels}ch",
+                    FontSize = 9.5,
                     Foreground = (Brush)FindResource("TextMutedBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                 });
 
                 header.Children.Add(buttons);
                 header.Children.Add(titleStack);
                 stack.Children.Add(header);
 
-                var meter = new MiniLevelMeterControl { Height = 12, Margin = new Thickness(0, 5, 0, 5) };
-                stack.Children.Add(meter);
+                var scopeMeter = new ChipScopeMeterControl
+                {
+                    Height = _settings.ChipMixerShowWaveform ? 68 : 22,
+                    Margin = new Thickness(0, 5, 0, 5),
+                };
+                stack.Children.Add(scopeMeter);
 
                 var gainRow = new DockPanel();
-                var gainText = new TextBlock { Text = $"{Math.Round(chip.Gain * 100)}%", Width = 40, TextAlignment = TextAlignment.Right, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+                var gainText = new TextBlock
+                {
+                    Text = FormatGainText(chip.Gain),
+                    Width = 96,
+                    TextAlignment = TextAlignment.Right,
+                    FontSize = 10,
+                    FontFamily = new FontFamily("Consolas"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "ダブルクリックで 100% (0.0 dB) に戻す",
+                };
                 DockPanel.SetDock(gainText, Dock.Right);
-                var gainSlider = new Slider { Minimum = 0, Maximum = 2.0, Value = chip.Gain, VerticalAlignment = VerticalAlignment.Center };
+                var gainSlider = new Slider
+                {
+                    Minimum = 0,
+                    Maximum = 2.0,
+                    Value = chip.Gain,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "ダブルクリックで 100% (0.0 dB) に戻す",
+                };
                 gainSlider.ValueChanged += (_, args) =>
                 {
-                    gainText.Text = $"{Math.Round(args.NewValue * 100)}%";
-                    _engine.SetChipGain(key, args.NewValue);
+                    gainText.Text = FormatGainText(args.NewValue);
+                    if (!_suppressChipMixerEvents)
+                        _engine.SetChipGain(key, args.NewValue);
+                };
+                gainSlider.MouseDoubleClick += (_, args) =>
+                {
+                    gainSlider.Value = 1.0;
+                    args.Handled = true;
+                };
+                gainText.MouseLeftButtonDown += (_, args) =>
+                {
+                    if (args.ClickCount == 2)
+                        gainSlider.Value = 1.0;
                 };
                 gainRow.Children.Add(gainText);
                 gainRow.Children.Add(gainSlider);
                 stack.Children.Add(gainRow);
 
+                var rowUi = new ChipRowUi
+                {
+                    ScopeMeter = scopeMeter,
+                    RegLed = regLed,
+                    DacLed = dacLed,
+                    GainSlider = gainSlider,
+                    MuteBtn = muteBtn,
+                    SoloBtn = soloBtn,
+                    GainText = gainText,
+                };
+
+                if (chip.SupportsVoices && chip.Voices is not null && chip.Voices.Count > 0)
+                {
+                    var expander = new Expander
+                    {
+                        Header = $"チャンネル / Voice ({chip.Voices.Count})",
+                        FontSize = 10.5,
+                        Margin = new Thickness(0, 5, 0, 0),
+                        Foreground = (Brush)FindResource("TextMutedBrush"),
+                        IsExpanded = false,
+                    };
+                    var voiceList = new StackPanel { Margin = new Thickness(2, 4, 2, 0) };
+
+                    foreach (var v in chip.Voices)
+                    {
+                        var vRow = new Grid { Margin = new Thickness(0, 1, 0, 2) };
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+
+                        var led = new Border
+                        {
+                            Width = 7,
+                            Height = 7,
+                            CornerRadius = new CornerRadius(3.5),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Background = new SolidColorBrush(Color.FromRgb(0x3F, 0x47, 0x56)),
+                        };
+                        Grid.SetColumn(led, 0);
+
+                        var nameText = new TextBlock
+                        {
+                            Text = v.Name,
+                            FontSize = 10,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            Foreground = (Brush)FindResource("TextBrush"),
+                        };
+                        Grid.SetColumn(nameText, 1);
+
+                        var freqText = new TextBlock
+                        {
+                            Text = "-",
+                            FontSize = 9.5,
+                            FontFamily = new FontFamily("Consolas"),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Foreground = (Brush)FindResource("TextMutedBrush"),
+                        };
+                        Grid.SetColumn(freqText, 2);
+
+                        var levelBar = new ProgressBar
+                        {
+                            Minimum = 0,
+                            Maximum = 1,
+                            Value = 0,
+                            Height = 7,
+                            Margin = new Thickness(4, 0, 6, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
+                        Grid.SetColumn(levelBar, 3);
+
+                        uint voiceId = v.Id;
+                        var vMute = new ToggleButton
+                        {
+                            Content = "M",
+                            Width = 22,
+                            Height = 18,
+                            FontSize = 9.5,
+                            Padding = new Thickness(0),
+                            IsChecked = v.Mute,
+                            IsEnabled = v.CanMute,
+                            ToolTip = "チャンネルミュート",
+                        };
+                        vMute.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetVoiceMute(key, voiceId, vMute.IsChecked == true); };
+                        Grid.SetColumn(vMute, 4);
+
+                        var vSolo = new ToggleButton
+                        {
+                            Content = "S",
+                            Width = 22,
+                            Height = 18,
+                            FontSize = 9.5,
+                            Padding = new Thickness(0),
+                            IsChecked = v.Solo,
+                            IsEnabled = chip.CanVoiceSolo,
+                            ToolTip = "チャンネルソロ",
+                        };
+                        vSolo.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetVoiceSolo(key, voiceId, vSolo.IsChecked == true); };
+                        Grid.SetColumn(vSolo, 5);
+
+                        vRow.Children.Add(led);
+                        vRow.Children.Add(nameText);
+                        vRow.Children.Add(freqText);
+                        vRow.Children.Add(levelBar);
+                        vRow.Children.Add(vMute);
+                        vRow.Children.Add(vSolo);
+                        voiceList.Children.Add(vRow);
+
+                        rowUi.Voices[voiceId] = new VoiceRowUi
+                        {
+                            Led = led,
+                            FreqText = freqText,
+                            LevelBar = levelBar,
+                            MuteBtn = vMute,
+                            SoloBtn = vSolo,
+                        };
+                    }
+
+                    expander.Content = voiceList;
+                    stack.Children.Add(expander);
+                }
+
                 card.Child = stack;
                 ChipMixerPanel.Children.Add(card);
-                _chipRows[key] = (meter, gainSlider, muteBtn, soloBtn, gainText);
+                _chipRows[key] = rowUi;
             }
         }
 
+        _suppressChipMixerEvents = true;
+        try
+        {
+            foreach (var chip in snap.Chips)
+            {
+                if (!_chipRows.TryGetValue(chip.Key, out var row))
+                    continue;
+
+                row.ScopeMeter.Update(
+                    chip.PeakLeftDb,
+                    chip.PeakRightDb,
+                    chip.PeakHoldLeftDb,
+                    chip.PeakHoldRightDb,
+                    chip.Clipped,
+                    chip.WaveformLeft,
+                    chip.WaveformRight,
+                    _settings.ChipMixerShowWaveform,
+                    _isDark);
+
+                UpdateActivityBadge(row.RegLed, chip.RegisterActivity, isDac: false);
+                UpdateActivityBadge(row.DacLed, chip.StreamActivity, isDac: true);
+
+                if (Math.Abs(row.GainSlider.Value - chip.Gain) > 0.005)
+                {
+                    row.GainSlider.Value = chip.Gain;
+                    row.GainText.Text = FormatGainText(chip.Gain);
+                }
+                if (row.MuteBtn.IsChecked != chip.Mute)
+                    row.MuteBtn.IsChecked = chip.Mute;
+                if (row.SoloBtn.IsChecked != chip.Solo)
+                    row.SoloBtn.IsChecked = chip.Solo;
+
+                if (chip.Voices is not null)
+                {
+                    foreach (var v in chip.Voices)
+                    {
+                        if (!row.Voices.TryGetValue(v.Id, out var vr))
+                            continue;
+
+                        bool lit = (v.HasKeyOn && v.KeyOn) || (v.HasActive && v.Active);
+                        vr.Led.Background = lit
+                            ? new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99))
+                            : new SolidColorBrush(_isDark ? Color.FromRgb(0x3F, 0x47, 0x56) : Color.FromRgb(0xCB, 0xD5, 0xE1));
+
+                        vr.FreqText.Text = v.HasFrequency ? FormatFrequencyNote(v.FrequencyHz) : "-";
+                        vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
+
+                        if (vr.MuteBtn.IsChecked != v.Mute)
+                            vr.MuteBtn.IsChecked = v.Mute;
+                        if (vr.SoloBtn.IsChecked != v.Solo)
+                            vr.SoloBtn.IsChecked = v.Solo;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _suppressChipMixerEvents = false;
+        }
+    }
+
+    private Border CreateActivityBadge(string text) => new()
+    {
+        CornerRadius = new CornerRadius(3),
+        Padding = new Thickness(4, 1, 4, 1),
+        Margin = new Thickness(0, 0, 3, 0),
+        Background = new SolidColorBrush(_isDark ? Color.FromRgb(0x28, 0x2F, 0x3C) : Color.FromRgb(0xE2, 0xE8, 0xF0)),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 8.5,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = (Brush)FindResource("TextMutedBrush"),
+        },
+    };
+
+    private void UpdateActivityBadge(Border badge, float activity, bool isDac)
+    {
+        if (activity > 0.05f)
+        {
+            byte alpha = (byte)Math.Clamp(80 + activity * 175f, 80f, 255f);
+            badge.Background = isDac
+                ? new SolidColorBrush(Color.FromArgb(alpha, 0xF5, 0x9E, 0x0B))
+                : new SolidColorBrush(Color.FromArgb(alpha, 0x38, 0xBD, 0xF8));
+            if (badge.Child is TextBlock tb)
+                tb.Foreground = Brushes.Black;
+        }
+        else
+        {
+            badge.Background = new SolidColorBrush(_isDark ? Color.FromRgb(0x28, 0x2F, 0x3C) : Color.FromRgb(0xE2, 0xE8, 0xF0));
+            if (badge.Child is TextBlock tb)
+                tb.Foreground = (Brush)FindResource("TextMutedBrush");
+        }
+    }
+
+    private void UpdateChipBalanceStatusUi(string? currentFilePath)
+    {
+        bool hasTrack = !string.IsNullOrEmpty(currentFilePath);
+        SaveChipBalanceBtn.IsEnabled = hasTrack;
+        if (!hasTrack)
+        {
+            ClearChipBalanceBtn.IsEnabled = false;
+            ChipBalanceStatusText.Text = string.Empty;
+            return;
+        }
+
+        var track = _visibleTracks.FirstOrDefault(t => string.Equals(t.Path, currentFilePath, StringComparison.OrdinalIgnoreCase))
+                    ?? _playQueue.FirstOrDefault(t => string.Equals(t.Path, currentFilePath, StringComparison.OrdinalIgnoreCase));
+        bool saved = track?.Override?.ChipControls is { Count: > 0 };
+        ClearChipBalanceBtn.IsEnabled = saved;
+        ChipBalanceStatusText.Text = saved ? "バランス保存済" : string.Empty;
+    }
+
+    private void ChipWaveToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressChipMixerEvents)
+            return;
+        _settings.ChipMixerShowWaveform = ChipWaveToggle.IsChecked == true;
+        _db.SaveSettings(_settings);
+        _chipMixerSignature = string.Empty;
+    }
+
+    private void ChipTapPoint_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ChipMixerTapPoint = _settings.ChipMixerTapPoint == VgmTapPoint.After
+            ? VgmTapPoint.Before
+            : VgmTapPoint.After;
+        ChipTapPointBtn.Content = _settings.ChipMixerTapPoint == VgmTapPoint.Before ? "BEFORE" : "AFTER";
+        _db.SaveSettings(_settings);
+        _engine.SetChipTapPoint(_settings.ChipMixerTapPoint);
+    }
+
+    private void ClearChipMuteSolo_Click(object sender, RoutedEventArgs e)
+    {
+        _engine.ClearAllChipMuteSolo();
+    }
+
+    private void ResetChipMixer_Click(object sender, RoutedEventArgs e)
+    {
+        _engine.ResetAllChipControls();
+    }
+
+    private void SaveChipBalance_Click(object sender, RoutedEventArgs e)
+    {
+        var snap = _engine.GetSnapshot();
+        if (string.IsNullOrEmpty(snap.CurrentFilePath) || snap.Chips.Count == 0)
+            return;
+
+        var track = _db.GetTrackByPath(snap.CurrentFilePath);
+        if (track is null)
+            return;
+
+        var controls = new Dictionary<string, ChipMixerControlOverride>();
         foreach (var chip in snap.Chips)
         {
-            if (_chipRows.TryGetValue(chip.Key, out var row))
-                row.Meter.UpdateLevels(chip.PeakLeftDb, chip.PeakRightDb, _isDark);
+            controls[AppSettings.FormatChipKey(chip.Key)] = new ChipMixerControlOverride(chip.Gain, chip.Mute, chip.Solo);
         }
+
+        var ov = track.Override ?? new TrackOverrideRecord { TrackId = track.Id };
+        ov.TrackId = track.Id;
+        ov.ChipControls = controls;
+        _db.SaveOverride(ov);
+
+        ApplyOverrideToLoadedTrackCollections(track.Id, ov);
+        UpdateChipBalanceStatusUi(snap.CurrentFilePath);
+        StatusMessageText.Text = $"「{track.DisplayTitle}」のチップバランスを保存しました。";
+    }
+
+    private void ClearChipBalance_Click(object sender, RoutedEventArgs e)
+    {
+        var snap = _engine.GetSnapshot();
+        if (string.IsNullOrEmpty(snap.CurrentFilePath))
+            return;
+
+        var track = _db.GetTrackByPath(snap.CurrentFilePath);
+        if (track?.Override is null)
+            return;
+
+        var ov = track.Override;
+        ov.ChipControls = null;
+        if (IsOverrideEmpty(ov))
+        {
+            _db.DeleteOverride(track.Id);
+            ApplyOverrideToLoadedTrackCollections(track.Id, null);
+        }
+        else
+        {
+            _db.SaveOverride(ov);
+            ApplyOverrideToLoadedTrackCollections(track.Id, ov);
+        }
+
+        UpdateChipBalanceStatusUi(snap.CurrentFilePath);
+        StatusMessageText.Text = $"「{track.DisplayTitle}」の保存済みチップバランスを解除しました。";
+    }
+
+    private void ApplyOverrideToLoadedTrackCollections(long trackId, TrackOverrideRecord? ov)
+    {
+        foreach (var tr in _visibleTracks.Where(t => t.Id == trackId))
+            tr.Override = ov;
+        foreach (var tr in _playQueue.Where(t => t.Id == trackId))
+            tr.Override = ov;
+    }
+
+    private static bool IsOverrideEmpty(TrackOverrideRecord ov)
+        => ov.LoopMode is null &&
+           ov.Repeats is null &&
+           ov.FadeSeconds is null &&
+           ov.TargetLufs is null &&
+           ov.ParseMode is null &&
+           (ov.CoreChoices is null || ov.CoreChoices.Count == 0) &&
+           (ov.ChipControls is null || ov.ChipControls.Count == 0) &&
+           ov.OpnaRhythmPath is null &&
+           ov.CheckOpnaCrc is null &&
+           ov.OpnaCrc32 is null &&
+           ov.OpllMelodyPath is null &&
+           ov.OpllRhythmPath is null &&
+           ov.OpllBankPath is null &&
+           ov.Vrc7MelodyPath is null &&
+           ov.MelodyMode is null;
+
+    private static string FormatGainText(double gain)
+    {
+        double pct = Math.Round(gain * 100);
+        string db = gain > 0.0001 ? $"{20.0 * Math.Log10(gain):+0.0;-0.0;0.0} dB" : "-∞ dB";
+        return $"{pct,3}% ({db})";
+    }
+
+    private static string FormatNativeRate(ulong rateNum, ulong rateDen)
+    {
+        if (rateDen == 0)
+            return "? Hz";
+        double hz = (double)rateNum / rateDen;
+        return hz >= 1000.0 ? $"{hz / 1000.0:0.0} kHz" : $"{hz:0} Hz";
+    }
+
+    private static double NormalizeVoiceLevel(string coreId, VgmVoiceKind kind, uint level)
+    {
+        if (coreId.StartsWith("tetorica.nes", StringComparison.OrdinalIgnoreCase))
+        {
+            return kind switch
+            {
+                VgmVoiceKind.Dmc => Math.Clamp(level / 127.0, 0.0, 1.0),
+                VgmVoiceKind.Wave => Math.Clamp(level / 32.0, 0.0, 1.0),
+                _ => Math.Clamp(level / 15.0, 0.0, 1.0),
+            };
+        }
+
+        // PSG / OPLL cores report attenuation (0 = loudest, 15 = quietest)
+        return Math.Clamp((15.0 - Math.Min(level, 15u)) / 15.0, 0.0, 1.0);
+    }
+
+    private static readonly string[] NoteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+    private static string FormatFrequencyNote(double hz)
+    {
+        if (!double.IsFinite(hz) || hz < 16.0 || hz > 22000.0)
+            return "-";
+        int midi = (int)Math.Round(69.0 + 12.0 * Math.Log2(hz / 440.0));
+        string note = NoteNames[((midi % 12) + 12) % 12];
+        int octave = (midi / 12) - 1;
+        return $"{note}{octave} {hz:0}Hz";
     }
 
     // ---------------- Library & Playlist ----------------
@@ -1323,7 +1780,12 @@ public partial class MainWindow : Window
         }
 
         var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, playlistLufs);
-        var chipCtrls = _engine.GetCurrentChipControls();
+        var currentSnap = _engine.GetSnapshot();
+        IReadOnlyDictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)>? chipCtrls =
+            !string.IsNullOrEmpty(currentSnap.CurrentFilePath) &&
+            string.Equals(currentSnap.CurrentFilePath, track.Path, StringComparison.OrdinalIgnoreCase)
+                ? _engine.GetCurrentChipControls()
+                : eff.InitialChipControls;
         var dlg = new WavExportDialog(
             track.DisplayTitle,
             eff,

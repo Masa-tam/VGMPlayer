@@ -20,6 +20,8 @@ public sealed class AppSettings
     public PlaybackRepeatMode RepeatMode { get; set; } = PlaybackRepeatMode.Sequential;
     public string Theme { get; set; } = "Dark";
     public bool MinimizeToTrayOnClose { get; set; }
+    public bool ChipMixerShowWaveform { get; set; } = true;
+    public VgmTapPoint ChipMixerTapPoint { get; set; } = VgmTapPoint.After;
     public string ActiveEqPresetName { get; set; } = "Flat";
     public bool EqEnabled { get; set; }
     public double EqPreampDb { get; set; }
@@ -45,6 +47,8 @@ public sealed class AppSettings
         RepeatMode = RepeatMode,
         Theme = Theme,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        ChipMixerShowWaveform = ChipMixerShowWaveform,
+        ChipMixerTapPoint = ChipMixerTapPoint,
         ActiveEqPresetName = ActiveEqPresetName,
         EqEnabled = EqEnabled,
         EqPreampDb = EqPreampDb,
@@ -107,6 +111,11 @@ public sealed record TrackAnalysisRecord(
     string AnalyzedAt,
     string CoresJson = "");
 
+public sealed record ChipMixerControlOverride(
+    double Gain = 1.0,
+    bool Mute = false,
+    bool Solo = false);
+
 public sealed class TrackOverrideRecord
 {
     public long TrackId { get; set; }
@@ -116,6 +125,7 @@ public sealed class TrackOverrideRecord
     public double? TargetLufs { get; set; }
     public VgmParseMode? ParseMode { get; set; }
     public Dictionary<string, string>? CoreChoices { get; set; }
+    public Dictionary<string, ChipMixerControlOverride>? ChipControls { get; set; }
     public string? OpnaRhythmPath { get; set; }
     public bool? CheckOpnaCrc { get; set; }
     public uint? OpnaCrc32 { get; set; }

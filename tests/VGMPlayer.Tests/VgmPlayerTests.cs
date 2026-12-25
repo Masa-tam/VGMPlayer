@@ -46,6 +46,7 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal(80, sizeof(VgmPlayerPosition));
         Assert.Equal(64, sizeof(VgmPlayerDiagnostic));
         Assert.Equal(40, sizeof(VgmPlayerVoice));
+        Assert.Equal(64, sizeof(VgmVoiceStateV1));
         Assert.Equal(32, sizeof(VgmPlayerTap));
         Assert.Equal(88, sizeof(VgmPlayerEvent));
 
@@ -550,8 +551,234 @@ public sealed class VgmPlayerTests : IDisposable
 
         Assert.Equal(2, queued);
         Assert.True(allDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, queued);
+        Assert.True(allDone.Wait(TimeSpan.FromSeconds(5)));
         Assert.NotNull(db.GetTrackById(id1)?.Analysis);
         Assert.NotNull(db.GetTrackById(id2)?.Analysis);
+    }
+
+    [Fact]
+    public void NativeLibrary_101_CoreCatalogAndVersions_MatchSpec()
+    {
+        var opn = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Ym2203, 0, 0, null);
+        var opna = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Ym2608, 0, 0, null);
+        var psg = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Sn76489, 0, 0, null);
+
+        Assert.NotNull(opn);
+        Assert.NotNull(opna);
+        Assert.NotNull(psg);
+        Assert.Equal("ymfm.opn", opn!.Id);
+        Assert.Equal("1.0.1", opn.Version);
+        Assert.Equal("ymfm.opna", opna!.Id);
+        Assert.Equal("1.0.1", opna.Version);
+        Assert.Equal("emu76489", psg!.Id);
+        Assert.Equal("1.0.0", psg.Version);
+
+        var baseSettings = new TrackPlaybackSettings
+        {
+            FilePath = "test.vgm",
+            UsedChips = [(0x07, 0, 0)],
+            ResolvedCoreVersions = [new ResolvedChipCoreVersion(0x07, 0, 0, "ymfm.opna", "1.0.0", "rev1")],
+        };
+        var upgradedSettings = baseSettings with
+        {
+            ResolvedCoreVersions = [new ResolvedChipCoreVersion(0x07, 0, 0, "ymfm.opna", "1.0.1", "rev1")],
+        };
+        Assert.NotEqual(baseSettings.ComputeAnalysisConfigHash(), upgradedSettings.ComputeAnalysisConfigHash());
+
+        var sameSettings = baseSettings with
+        {
+            ResolvedCoreVersions = [new ResolvedChipCoreVersion(0x07, 0, 0, "ymfm.opna", "1.0.0", "rev1")],
+        };
+        Assert.Equal(baseSettings.ComputeAnalysisConfigHash(), sameSettings.ComputeAnalysisConfigHash());
+    }
+
+    [Fact]
+    public void Database_SchemaMigrationV1ToV2_AddsCoresJsonAndTracksSchemaVersion()
+    {
+        string dbPath = Path.Combine(_tempDir, "legacy_v1.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    path TEXT NOT NULL UNIQUE,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    mtime_utc TEXT NOT NULL DEFAULT '',
+                    vgm_version INTEGER NOT NULL DEFAULT 0,
+                    ticks INTEGER NOT NULL DEFAULT 0,
+                    loop_ticks INTEGER NOT NULL DEFAULT 0,
+                    title_en TEXT NOT NULL DEFAULT '',
+                    title_jp TEXT NOT NULL DEFAULT '',
+                    game_en TEXT NOT NULL DEFAULT '',
+                    game_jp TEXT NOT NULL DEFAULT '',
+                    system_en TEXT NOT NULL DEFAULT '',
+                    system_jp TEXT NOT NULL DEFAULT '',
+                    author_en TEXT NOT NULL DEFAULT '',
+                    author_jp TEXT NOT NULL DEFAULT '',
+                    release_date TEXT NOT NULL DEFAULT '',
+                    creator TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    warning_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'Ok',
+                    added_at TEXT NOT NULL
+                );
+                CREATE TABLE track_analysis (
+                    track_id INTEGER PRIMARY KEY,
+                    config_hash TEXT NOT NULL,
+                    integrated_lufs REAL NOT NULL,
+                    true_peak_db REAL NOT NULL,
+                    sample_peak_db REAL NOT NULL,
+                    measured_ticks INTEGER NOT NULL,
+                    analyzed_at TEXT NOT NULL
+                );
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var db = new VgmDatabase(dbPath))
+        {
+            string vgmPath = Path.Combine(_tempDir, "mig.vgm");
+            File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+            long id = db.UpsertTrack(LibraryScanner.ScanFile(vgmPath));
+            string coresJson = """[{"chipId":0,"variant":0,"instance":0,"coreId":"emu76489","version":"1.0.0","revision":"abc"}]""";
+            db.SaveAnalysis(new TrackAnalysisRecord(id, "h", -18.0, -1.0, -2.0, 44100, DateTime.UtcNow.ToString("O"), coresJson));
+
+            var loaded = db.GetTrackById(id);
+            Assert.NotNull(loaded?.Analysis);
+            Assert.Equal(coresJson, loaded!.Analysis!.CoresJson);
+            Assert.Equal("emu76489 v1.0.0", loaded.AnalyzedCoresSummary);
+        }
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version;";
+            Assert.Equal(2L, Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+    }
+
+    [Fact]
+    public void NativeLibrary_VoiceAndObserveApi_WorkForSn76489()
+    {
+        byte[] vgm = BuildTestLoopedVgm(loopBase: 0, loopModifier: 0);
+        using var player = new VgmPlayerHandle();
+        player.AddStandard();
+        player.Probe(vgm, VgmParseMode.Compat);
+        player.Open();
+
+        int writeEvents = 0;
+        int resetEvents = 0;
+        player.SetObserver(ev =>
+        {
+            if (ev.IsReset) resetEvents++;
+            else if (ev.IsWrite) writeEvents++;
+        });
+
+        var tracks = player.GetTracks();
+        Assert.Single(tracks);
+        var key = tracks[0].Key;
+
+        var voices = player.GetVoices(key);
+        Assert.Equal(4, voices.Count);
+
+        float[] pcm = new float[512 * 2];
+        ulong frames = player.Pull(pcm, 512);
+        Assert.True(frames > 0);
+        Assert.True(writeEvents > 0);
+
+        Assert.True(player.TryGetVoiceState(key, voices[0].Id, out var state));
+        Assert.True(state.ValidFields != VgmVoiceValidFields.None);
+
+        player.SetVoiceControl(key, voices[0].Id, VgmControlField.Mute, true);
+        player.SetVoiceControl(key, voices[0].Id, VgmControlField.Solo, true);
+        var afterVoices = player.GetVoices(key);
+        Assert.True(afterVoices[0].Mute);
+        Assert.True(afterVoices[0].Solo);
+
+        player.Seek(0);
+        Assert.True(resetEvents > 0);
+        player.SetObserver(null);
+    }
+
+    [Fact]
+    public void PlaybackEngine_ChipMixerControls_TapsWaveformsVoicesAndSavedOverrides_Work()
+    {
+        string vgmPath = Path.Combine(_tempDir, "mixer_test.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "mixer.db"));
+        var app = new AppSettings();
+        long id = db.UpsertTrack(LibraryScanner.ScanFile(vgmPath, app.DefaultParseMode));
+        var track = db.GetTrackById(id)!;
+
+        // Save chip mixer balance override and verify ResolvePlaybackSettings restores it
+        var key = new VgmChipKey((uint)VgmChipId.Sn76489, 0);
+        db.SaveOverride(new TrackOverrideRecord
+        {
+            TrackId = id,
+            ChipControls = new Dictionary<string, ChipMixerControlOverride>
+            {
+                [AppSettings.FormatChipKey(key)] = new(Gain: 0.75, Mute: false, Solo: true),
+            },
+        });
+
+        track = db.GetTrackById(id)!;
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, app);
+        Assert.NotNull(eff.InitialChipControls);
+        Assert.Equal(0.75, eff.InitialChipControls![key].Gain, precision: 3);
+        Assert.True(eff.InitialChipControls[key].Solo);
+
+        using var mockAudio = new NullAudioOutput();
+        using var engine = new PlaybackEngine(mockAudio);
+        engine.Play(eff);
+        Thread.Sleep(150);
+
+        var snap = engine.GetSnapshot();
+        Assert.Equal(PlaybackStatus.Playing, snap.Status);
+        Assert.Equal(VgmTapPoint.After, snap.ChipTapPoint);
+        Assert.Single(snap.Chips);
+        var chip = snap.Chips[0];
+        Assert.Equal(0.75, chip.Gain, precision: 3);
+        Assert.True(chip.Solo);
+        Assert.NotNull(chip.WaveformLeft);
+        Assert.NotNull(chip.WaveformRight);
+        Assert.Equal(PlaybackEngine.ChipWaveformLength, chip.WaveformLeft!.Length);
+        Assert.True(chip.SupportsVoices);
+        Assert.Equal(4, chip.Voices!.Count);
+
+        // Tap point switch
+        engine.SetChipTapPoint(VgmTapPoint.Before);
+        Thread.Sleep(60);
+        Assert.Equal(VgmTapPoint.Before, engine.GetSnapshot().ChipTapPoint);
+
+        // Voice mute/solo
+        uint v0 = chip.Voices[0].Id;
+        engine.SetVoiceMute(key, v0, true);
+        engine.SetVoiceSolo(key, v0, true);
+        Thread.Sleep(60);
+        var voiceAfter = engine.GetSnapshot().Chips[0].Voices![0];
+        Assert.True(voiceAfter.Mute);
+        Assert.True(voiceAfter.Solo);
+
+        // Clear all M/S preserves gain
+        engine.ClearAllChipMuteSolo();
+        Thread.Sleep(60);
+        var afterClear = engine.GetSnapshot().Chips[0];
+        Assert.False(afterClear.Mute);
+        Assert.False(afterClear.Solo);
+        Assert.False(afterClear.Voices![0].Mute);
+        Assert.False(afterClear.Voices[0].Solo);
+        Assert.Equal(0.75, afterClear.Gain, precision: 3);
+
+        // Full reset restores gain to 1.0
+        engine.ResetAllChipControls();
+        Thread.Sleep(60);
+        Assert.Equal(1.0, engine.GetSnapshot().Chips[0].Gain, precision: 3);
+        engine.Stop();
     }
 
     [Fact]

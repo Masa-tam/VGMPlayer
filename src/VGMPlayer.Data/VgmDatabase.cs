@@ -990,6 +990,25 @@ public sealed class VgmDatabase : IDisposable
             }
         }
 
+        Dictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)>? initialChipControls = null;
+        if (ov?.ChipControls is not null && ov.ChipControls.Count > 0)
+        {
+            initialChipControls = new Dictionary<VgmChipKey, (double, bool, bool)>();
+            foreach (var (rawKey, ctrl) in ov.ChipControls)
+            {
+                var parts = rawKey.Split(':');
+                if (parts.Length == 2 &&
+                    uint.TryParse(parts[0], System.Globalization.NumberStyles.HexNumber, null, out uint chip) &&
+                    uint.TryParse(parts[1], out uint inst))
+                {
+                    initialChipControls[new VgmChipKey(chip, inst)] = (
+                        Math.Clamp(double.IsFinite(ctrl.Gain) ? ctrl.Gain : 1.0, 0.0, 4.0),
+                        ctrl.Mute,
+                        ctrl.Solo);
+                }
+            }
+        }
+
         var draft = new TrackPlaybackSettings
         {
             FilePath = track.Path,
@@ -1004,6 +1023,7 @@ public sealed class VgmDatabase : IDisposable
             CoreChoices = mergedCores,
             UsedChips = track.Chips.Select(c => (c.ChipId, c.Variant, c.Instance)).ToList(),
             ResolvedCoreVersions = resolvedCoreVersions,
+            InitialChipControls = initialChipControls,
         };
 
         string currentHash = draft.ComputeAnalysisConfigHash();

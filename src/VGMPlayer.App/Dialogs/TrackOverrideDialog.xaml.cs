@@ -154,6 +154,8 @@ public partial class TrackOverrideDialog : Window
             FadeSeconds = fade,
             TargetLufs = targetLufs,
             ParseMode = string.IsNullOrEmpty(parseTag) ? null : Enum.Parse<VgmParseMode>(parseTag),
+            CoreChoices = _track.Override?.CoreChoices,
+            ChipControls = _track.Override?.ChipControls,
             OpnaRhythmPath = NullIfEmpty(OpnaRhythmBox.Text),
             OpllBankPath = NullIfEmpty(OpllBankBox.Text),
             OpllMelodyPath = NullIfEmpty(OpllMelodyBox.Text),

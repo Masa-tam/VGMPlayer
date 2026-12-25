@@ -6,6 +6,7 @@ namespace VGMPlayer.Core;
 public sealed class PlaybackEngine : IDisposable
 {
     private const int RenderChunkFrames = 512;
+    public const int ChipWaveformLength = 256;
 
     private readonly IAudioOutput _audioOutput;
     private readonly PcmRingBuffer _ringBuffer = new(32768);
@@ -46,11 +47,22 @@ public sealed class PlaybackEngine : IDisposable
     private double _targetLufs = -18.0;
     private double _maxBoostDb = 12.0;
     private float _masterVolume = 1.0f;
+    private VgmTapPoint _chipTapPoint = VgmTapPoint.After;
 
     private VisualizerSnapshot _snapshot;
 
     public event Action? TrackEnded;
     public event Action<string>? ErrorOccurred;
+
+    private sealed class ChipVoiceTrackState
+    {
+        public required uint Id { get; init; }
+        public required string Name { get; init; }
+        public required VgmVoiceKind Kind { get; init; }
+        public required VgmVoiceCaps Capabilities { get; init; }
+        public bool Mute { get; set; }
+        public bool Solo { get; set; }
+    }
 
     private sealed class ChipTrackState
     {
@@ -59,14 +71,28 @@ public sealed class PlaybackEngine : IDisposable
         public required string CoreId { get; init; }
         public required string CoreVersion { get; init; }
         public required ulong ClockHz { get; init; }
+        public required uint Channels { get; init; }
+        public required ulong RateNum { get; init; }
+        public required ulong RateDen { get; init; }
+        public required VgmSelection Selection { get; init; }
         public double Gain { get; set; } = 1.0;
         public bool Mute { get; set; }
         public bool Solo { get; set; }
         public required float[] TapBuffer { get; init; }
         public float PeakL { get; set; }
         public float PeakR { get; set; }
+        public float PeakHoldL { get; set; }
+        public float PeakHoldR { get; set; }
         public float RmsL { get; set; }
         public float RmsR { get; set; }
+        public bool Clipped { get; set; }
+        public float[] WaveL { get; } = new float[ChipWaveformLength];
+        public float[] WaveR { get; } = new float[ChipWaveformLength];
+        public int WaveIdx { get; set; }
+        public float RegisterActivity { get; set; }
+        public float StreamActivity { get; set; }
+        public bool CanVoiceSolo { get; set; }
+        public List<ChipVoiceTrackState> Voices { get; set; } = [];
     }
 
     public PlaybackEngine(IAudioOutput audioOutput)
@@ -257,6 +283,109 @@ public sealed class PlaybackEngine : IDisposable
         });
     }
 
+    public void SetChipTapPoint(VgmTapPoint point)
+    {
+        Enqueue(() =>
+        {
+            _chipTapPoint = point;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetVoiceMute(VgmChipKey chipKey, uint voiceId, bool mute)
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            var tr = _tracks.FirstOrDefault(t => t.Key == chipKey);
+            var voice = tr?.Voices.FirstOrDefault(v => v.Id == voiceId);
+            if (tr is null || voice is null || !voice.Capabilities.HasFlag(VgmVoiceCaps.Mute))
+                return;
+            _player.SetVoiceControl(chipKey, voiceId, VgmControlField.Mute, mute);
+            voice.Mute = mute;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetVoiceSolo(VgmChipKey chipKey, uint voiceId, bool solo)
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            var tr = _tracks.FirstOrDefault(t => t.Key == chipKey);
+            var voice = tr?.Voices.FirstOrDefault(v => v.Id == voiceId);
+            if (tr is null || voice is null || !tr.CanVoiceSolo)
+                return;
+            _player.SetVoiceControl(chipKey, voiceId, VgmControlField.Solo, solo);
+            voice.Solo = solo;
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void ClearAllChipMuteSolo()
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            foreach (var tr in _tracks)
+            {
+                _player.SetTrackControl(tr.Key, VgmControlField.Mute, 0.0);
+                _player.SetTrackControl(tr.Key, VgmControlField.Solo, 0.0);
+                tr.Mute = false;
+                tr.Solo = false;
+                foreach (var v in tr.Voices)
+                {
+                    if (v.Capabilities.HasFlag(VgmVoiceCaps.Mute))
+                    {
+                        _player.SetVoiceControl(tr.Key, v.Id, VgmControlField.Mute, false);
+                        v.Mute = false;
+                    }
+                    if (tr.CanVoiceSolo)
+                    {
+                        _player.SetVoiceControl(tr.Key, v.Id, VgmControlField.Solo, false);
+                        v.Solo = false;
+                    }
+                }
+            }
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void ResetAllChipControls()
+    {
+        Enqueue(() =>
+        {
+            if (_player is null || _status is PlaybackStatus.Stopped or PlaybackStatus.Error)
+                return;
+            foreach (var tr in _tracks)
+            {
+                _player.SetTrackControl(tr.Key, VgmControlField.Gain, 1.0);
+                _player.SetTrackControl(tr.Key, VgmControlField.Mute, 0.0);
+                _player.SetTrackControl(tr.Key, VgmControlField.Solo, 0.0);
+                tr.Gain = 1.0;
+                tr.Mute = false;
+                tr.Solo = false;
+                foreach (var v in tr.Voices)
+                {
+                    if (v.Capabilities.HasFlag(VgmVoiceCaps.Mute))
+                    {
+                        _player.SetVoiceControl(tr.Key, v.Id, VgmControlField.Mute, false);
+                        v.Mute = false;
+                    }
+                    if (tr.CanVoiceSolo)
+                    {
+                        _player.SetVoiceControl(tr.Key, v.Id, VgmControlField.Solo, false);
+                        v.Solo = false;
+                    }
+                }
+            }
+            PublishSnapshot(force: true);
+        });
+    }
+
     public void ConfigureAudioOutput(string? deviceId, uint sampleRate, int latencyMs)
     {
         Enqueue(() =>
@@ -439,18 +568,54 @@ public sealed class PlaybackEngine : IDisposable
             player.Open(plan.OpenConfig);
 
             var trackInfos = player.GetTracks();
-            _tracks = trackInfos.Select(t => new ChipTrackState
+            _tracks = trackInfos.Select(t =>
             {
-                Key = t.Key,
-                DisplayName = t.Core.DisplayName,
-                CoreId = t.Core.Id,
-                CoreVersion = t.Core.Version,
-                ClockHz = t.ClockHz,
-                Gain = t.Gain,
-                Mute = t.Mute,
-                Solo = t.Solo,
-                TapBuffer = new float[RenderChunkFrames * 2],
+                var voices = player.GetVoices(t.Key);
+                var voiceStates = voices.Select(v => new ChipVoiceTrackState
+                {
+                    Id = v.Id,
+                    Name = v.Name,
+                    Kind = v.Kind,
+                    Capabilities = v.Capabilities,
+                    Mute = v.Mute,
+                    Solo = v.Solo,
+                }).ToList();
+
+                double initGain = t.Gain;
+                bool initMute = t.Mute;
+                bool initSolo = t.Solo;
+                if (effectiveSettings.InitialChipControls is not null &&
+                    effectiveSettings.InitialChipControls.TryGetValue(t.Key, out var ctrl))
+                {
+                    initGain = Math.Clamp(double.IsFinite(ctrl.Gain) ? ctrl.Gain : 1.0, 0.0, 4.0);
+                    initMute = ctrl.Mute;
+                    initSolo = ctrl.Solo;
+                    player.SetTrackControl(t.Key, VgmControlField.Gain, initGain);
+                    player.SetTrackControl(t.Key, VgmControlField.Mute, initMute ? 1.0 : 0.0);
+                    player.SetTrackControl(t.Key, VgmControlField.Solo, initSolo ? 1.0 : 0.0);
+                }
+
+                return new ChipTrackState
+                {
+                    Key = t.Key,
+                    DisplayName = t.Core.DisplayName,
+                    CoreId = t.Core.Id,
+                    CoreVersion = t.Core.Version,
+                    ClockHz = t.ClockHz,
+                    Channels = t.Channels,
+                    RateNum = t.RateNum,
+                    RateDen = t.RateDen,
+                    Selection = t.Selection,
+                    Gain = initGain,
+                    Mute = initMute,
+                    Solo = initSolo,
+                    TapBuffer = new float[RenderChunkFrames * 2],
+                    Voices = voiceStates,
+                    CanVoiceSolo = voiceStates.Count > 0 && voiceStates.All(v => v.Capabilities.HasFlag(VgmVoiceCaps.Mute)),
+                };
             }).ToList();
+
+            player.SetObserver(OnObservedEvent);
 
             _warnings = player.GetWarnings();
             _player = player;
@@ -502,7 +667,15 @@ public sealed class PlaybackEngine : IDisposable
         _player.Seek(targetFrame);
         _dsp.ResetStateForSeek();
         foreach (var t in _tracks)
-            t.PeakL = t.PeakR = t.RmsL = t.RmsR = 0f;
+        {
+            t.PeakL = t.PeakR = t.PeakHoldL = t.PeakHoldR = t.RmsL = t.RmsR = 0f;
+            t.Clipped = false;
+            t.RegisterActivity = 0f;
+            t.StreamActivity = 0f;
+            Array.Clear(t.WaveL);
+            Array.Clear(t.WaveR);
+            t.WaveIdx = 0;
+        }
 
         _startFrame = (long)targetFrame;
         _generatedFrame = (long)targetFrame;
@@ -532,6 +705,7 @@ public sealed class PlaybackEngine : IDisposable
             _audioActive = false;
         }
 
+        try { _player?.SetObserver(null); } catch { }
         _player?.Dispose();
         _player = null;
         _tracks.Clear();
@@ -585,7 +759,7 @@ public sealed class PlaybackEngine : IDisposable
             var taps = new VgmTapRequest[_tracks.Count];
             for (int i = 0; i < _tracks.Count; i++)
             {
-                taps[i] = new VgmTapRequest(_tracks[i].Key, VgmTapPoint.After, _tracks[i].TapBuffer, RenderChunkFrames);
+                taps[i] = new VgmTapRequest(_tracks[i].Key, _chipTapPoint, _tracks[i].TapBuffer, RenderChunkFrames);
             }
             frames = _player.PullWithTaps(_masterChunk, RenderChunkFrames, taps);
         }
@@ -608,6 +782,34 @@ public sealed class PlaybackEngine : IDisposable
         _generatedFrame += n;
     }
 
+    private void OnObservedEvent(VgmObservedEvent ev)
+    {
+        if (ev.Replay)
+            return;
+
+        if (ev.IsReset)
+        {
+            foreach (var tr in _tracks)
+            {
+                tr.RegisterActivity = 0f;
+                tr.StreamActivity = 0f;
+            }
+            return;
+        }
+
+        var target = _tracks.FirstOrDefault(t => t.Key == ev.Key)
+                     ?? (ev.Key.Chip == (uint)VgmChipId.Sn76489 && ev.Key.Instance == 1
+                         ? _tracks.FirstOrDefault(t => t.Key.Chip == (uint)VgmChipId.Sn76489 && t.Key.Instance == 0)
+                         : null);
+        if (target is null)
+            return;
+
+        if (ev.Stream)
+            target.StreamActivity = 1f;
+        else if (ev.IsWrite || ev.IsMemory)
+            target.RegisterActivity = 1f;
+    }
+
     private void UpdateChipMeters(int frames)
     {
         foreach (var tr in _tracks)
@@ -623,8 +825,13 @@ public sealed class PlaybackEngine : IDisposable
                 float ar = Math.Abs(r);
                 if (al > pL) pL = al;
                 if (ar > pR) pR = ar;
+                if (al >= 0.999f || ar >= 0.999f) tr.Clipped = true;
                 sL += l * l;
                 sR += r * r;
+
+                tr.WaveL[tr.WaveIdx] = l;
+                tr.WaveR[tr.WaveIdx] = r;
+                tr.WaveIdx = (tr.WaveIdx + 1) % ChipWaveformLength;
             }
             float rL = (float)Math.Sqrt(sL / frames);
             float rR = (float)Math.Sqrt(sR / frames);
@@ -633,6 +840,16 @@ public sealed class PlaybackEngine : IDisposable
             tr.PeakR = pR > tr.PeakR ? pR : tr.PeakR * 0.7f + pR * 0.3f;
             tr.RmsL = rL > tr.RmsL ? rL : tr.RmsL * 0.75f + rL * 0.25f;
             tr.RmsR = rR > tr.RmsR ? rR : tr.RmsR * 0.75f + rR * 0.25f;
+
+            if (pL >= tr.PeakHoldL) tr.PeakHoldL = pL;
+            else tr.PeakHoldL *= 0.985f;
+            if (pR >= tr.PeakHoldR) tr.PeakHoldR = pR;
+            else tr.PeakHoldR *= 0.985f;
+
+            tr.RegisterActivity *= 0.82f;
+            if (tr.RegisterActivity < 0.02f) tr.RegisterActivity = 0f;
+            tr.StreamActivity *= 0.82f;
+            if (tr.StreamActivity < 0.02f) tr.StreamActivity = 0f;
         }
     }
 
@@ -689,19 +906,85 @@ public sealed class PlaybackEngine : IDisposable
             out float[] specDb, out float[] specHoldDb,
             out float[] waveL, out float[] waveR);
 
-        var chipViews = _tracks.Select(t => new ChipTrackView(
-            t.Key,
-            t.DisplayName,
-            t.CoreId,
-            t.CoreVersion,
-            t.ClockHz,
-            t.Gain,
-            t.Mute,
-            t.Solo,
-            AudioDspPipeline.LinearToDb(t.PeakL),
-            AudioDspPipeline.LinearToDb(t.PeakR),
-            AudioDspPipeline.LinearToDb(t.RmsL),
-            AudioDspPipeline.LinearToDb(t.RmsR))).ToList();
+        var chipViews = _tracks.Select(t =>
+        {
+            var waveL = new float[ChipWaveformLength];
+            var waveR = new float[ChipWaveformLength];
+            for (int i = 0; i < ChipWaveformLength; i++)
+            {
+                int idx = (t.WaveIdx + i) % ChipWaveformLength;
+                waveL[i] = t.WaveL[idx];
+                waveR[i] = t.WaveR[idx];
+            }
+
+            List<ChipVoiceView>? voiceViews = null;
+            if (t.Voices.Count > 0)
+            {
+                voiceViews = new List<ChipVoiceView>(t.Voices.Count);
+                foreach (var v in t.Voices)
+                {
+                    bool canMute = v.Capabilities.HasFlag(VgmVoiceCaps.Mute);
+                    bool canState = v.Capabilities.HasFlag(VgmVoiceCaps.State);
+                    bool hasState = false;
+                    VgmVoiceState vs = new(VgmVoiceValidFields.None, 0, 0, v.Kind, false, false, 0, 0, 0, 0, 0);
+                    if (canState && _player is not null && _player.TryGetVoiceState(t.Key, v.Id, out var fetched))
+                    {
+                        hasState = true;
+                        vs = fetched;
+                    }
+
+                    var vf = vs.ValidFields;
+                    voiceViews.Add(new ChipVoiceView(
+                        v.Id,
+                        v.Name,
+                        hasState ? vs.Kind : v.Kind,
+                        canMute,
+                        canState,
+                        v.Mute,
+                        v.Solo,
+                        vf.HasFlag(VgmVoiceValidFields.Active),
+                        vs.Active,
+                        vf.HasFlag(VgmVoiceValidFields.KeyOn),
+                        vs.KeyOn,
+                        vf.HasFlag(VgmVoiceValidFields.Frequency),
+                        vs.FrequencyHz,
+                        vf.HasFlag(VgmVoiceValidFields.Level),
+                        vs.Level,
+                        vf.HasFlag(VgmVoiceValidFields.Instrument),
+                        vs.Instrument,
+                        vf.HasFlag(VgmVoiceValidFields.Pan),
+                        vs.PanMask));
+                }
+            }
+
+            return new ChipTrackView(
+                t.Key,
+                t.DisplayName,
+                t.CoreId,
+                t.CoreVersion,
+                t.ClockHz,
+                t.Gain,
+                t.Mute,
+                t.Solo,
+                AudioDspPipeline.LinearToDb(t.PeakL),
+                AudioDspPipeline.LinearToDb(t.PeakR),
+                AudioDspPipeline.LinearToDb(t.RmsL),
+                AudioDspPipeline.LinearToDb(t.RmsR),
+                t.Channels,
+                t.RateNum,
+                t.RateDen,
+                t.Selection,
+                AudioDspPipeline.LinearToDb(t.PeakHoldL),
+                AudioDspPipeline.LinearToDb(t.PeakHoldR),
+                t.Clipped,
+                waveL,
+                waveR,
+                t.RegisterActivity,
+                t.StreamActivity,
+                t.Voices.Count > 0,
+                t.CanVoiceSolo,
+                voiceViews);
+        }).ToList();
 
         string title = _currentInfo is not null
             ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
@@ -744,7 +1027,8 @@ public sealed class PlaybackEngine : IDisposable
             waveR,
             chipViews,
             _warnings,
-            _lastError);
+            _lastError,
+            _chipTapPoint);
 
         lock (_snapshotLock)
             _snapshot = snap;

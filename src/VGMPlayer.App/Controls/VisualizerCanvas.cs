@@ -423,3 +423,164 @@ public sealed class MiniLevelMeterControl : SkiaBitmapControl
             canvas.DrawRoundRect(new SKRect(0, h + 2f, width * rn, height), 2f, 2f, fg);
     }
 }
+
+public sealed class ChipScopeMeterControl : SkiaBitmapControl
+{
+    private static readonly SKTypeface MonoTypeface = SKTypeface.FromFamilyName("Consolas") ?? SKTypeface.Default;
+
+    private float _peakLDb = -90f;
+    private float _peakRDb = -90f;
+    private float _holdLDb = -90f;
+    private float _holdRDb = -90f;
+    private bool _clipped;
+    private float[]? _waveL;
+    private float[]? _waveR;
+    private bool _showWaveform = true;
+    private bool _isDark = true;
+
+    public void Update(
+        float peakLDb,
+        float peakRDb,
+        float holdLDb,
+        float holdRDb,
+        bool clipped,
+        float[]? waveL,
+        float[]? waveR,
+        bool showWaveform,
+        bool isDark)
+    {
+        _peakLDb = peakLDb;
+        _peakRDb = peakRDb;
+        _holdLDb = holdLDb;
+        _holdRDb = holdRDb;
+        _clipped = clipped;
+        _waveL = waveL;
+        _waveR = waveR;
+        _showWaveform = showWaveform;
+        _isDark = isDark;
+        InvalidateVisual();
+    }
+
+    protected override void Draw(SKCanvas canvas, float width, float height)
+    {
+        var scopeBg = _isDark ? new SKColor(0x10, 0x13, 0x19) : new SKColor(0xF1, 0xF5, 0xF9);
+        var border = _isDark ? new SKColor(0x2A, 0x31, 0x40) : new SKColor(0xCB, 0xD5, 0xE1);
+        var trackBg = _isDark ? new SKColor(0x25, 0x2B, 0x37) : new SKColor(0xDE, 0xE5, 0xEE);
+        var textColor = _isDark ? new SKColor(0xC8, 0xD0, 0xDE) : new SKColor(0x33, 0x41, 0x55);
+        var holdColor = _isDark ? new SKColor(0xF8, 0xFA, 0xFC) : new SKColor(0x0F, 0x17, 0x2A);
+        var leftColor = _isDark ? new SKColor(0x38, 0xBD, 0xF8) : new SKColor(0x02, 0x84, 0xC7);
+        var rightColor = _isDark ? new SKColor(0xA7, 0x8B, 0xFA) : new SKColor(0x7C, 0x3A, 0xED);
+        var green = new SKColor(0x34, 0xD3, 0x99);
+        var amber = new SKColor(0xFB, 0xBF, 0x24);
+        var red = new SKColor(0xF8, 0x71, 0x71);
+
+        canvas.Clear(SKColors.Transparent);
+
+        float meterTop = 0f;
+        if (_showWaveform && height >= 42f)
+        {
+            float scopeHeight = height - 24f;
+            var scopeRect = new SKRect(0.5f, 0.5f, width - 0.5f, scopeHeight - 0.5f);
+            using var bgPaint = new SKPaint { Color = scopeBg, IsAntialias = true };
+            using var borderPaint = new SKPaint { Color = border, IsStroke = true, StrokeWidth = 1f, IsAntialias = true };
+            canvas.DrawRoundRect(scopeRect, 3f, 3f, bgPaint);
+            canvas.DrawRoundRect(scopeRect, 3f, 3f, borderPaint);
+
+            float midY = (scopeRect.Top + scopeRect.Bottom) * 0.5f;
+            using var zeroPaint = new SKPaint { Color = border.WithAlpha(140), IsStroke = true, StrokeWidth = 1f };
+            canvas.DrawLine(scopeRect.Left + 2f, midY, scopeRect.Right - 2f, midY, zeroPaint);
+
+            if (_waveL is not null && _waveL.Length > 1)
+            {
+                if (_waveR is not null && _waveR.Length == _waveL.Length)
+                    DrawMiniWave(canvas, scopeRect, _waveR, rightColor.WithAlpha(170));
+                DrawMiniWave(canvas, scopeRect, _waveL, leftColor);
+            }
+
+            meterTop = scopeHeight + 4f;
+        }
+
+        const float dbLabelWidth = 54f;
+        float barWidth = Math.Max(20f, width - dbLabelWidth - 6f);
+        float meterHeight = Math.Max(12f, height - meterTop);
+        float halfH = (meterHeight - 2f) * 0.5f;
+
+        using var trackPaint = new SKPaint { Color = trackBg };
+        using var shader = SKShader.CreateLinearGradient(
+            new SKPoint(0, 0), new SKPoint(barWidth, 0),
+            [green, green, amber, red],
+            [0.0f, 0.7f, 0.9f, 1.0f],
+            SKShaderTileMode.Clamp);
+        using var fgPaint = new SKPaint { Shader = shader };
+        using var holdPaint = new SKPaint { Color = holdColor, StrokeWidth = 1.5f };
+
+        var lBg = new SKRect(0, meterTop, barWidth, meterTop + halfH);
+        var rBg = new SKRect(0, meterTop + halfH + 2f, barWidth, meterTop + meterHeight);
+        canvas.DrawRoundRect(lBg, 2f, 2f, trackPaint);
+        canvas.DrawRoundRect(rBg, 2f, 2f, trackPaint);
+
+        float ln = Math.Clamp((_peakLDb + 60f) / 60f, 0f, 1f);
+        float rn = Math.Clamp((_peakRDb + 60f) / 60f, 0f, 1f);
+        if (ln > 0.005f)
+            canvas.DrawRoundRect(new SKRect(0, lBg.Top, barWidth * ln, lBg.Bottom), 2f, 2f, fgPaint);
+        if (rn > 0.005f)
+            canvas.DrawRoundRect(new SKRect(0, rBg.Top, barWidth * rn, rBg.Bottom), 2f, 2f, fgPaint);
+
+        float hl = Math.Clamp((_holdLDb + 60f) / 60f, 0f, 1f);
+        float hr = Math.Clamp((_holdRDb + 60f) / 60f, 0f, 1f);
+        if (hl > 0.01f)
+            canvas.DrawLine(barWidth * hl, lBg.Top, barWidth * hl, lBg.Bottom, holdPaint);
+        if (hr > 0.01f)
+            canvas.DrawLine(barWidth * hr, rBg.Top, barWidth * hr, rBg.Bottom, holdPaint);
+
+        float maxDb = Math.Max(_peakLDb, _peakRDb);
+        string dbText = _clipped ? "CLIP!" : (maxDb <= -89f ? "-∞ dB" : $"{maxDb:F1} dB");
+        using var font = new SKFont(MonoTypeface, 9.5f);
+        using var textPaint = new SKPaint { Color = _clipped ? red : textColor, IsAntialias = true };
+        float textY = meterTop + meterHeight * 0.5f + 3.2f;
+        canvas.DrawText(dbText, width, textY, SKTextAlign.Right, font, textPaint);
+    }
+
+    private static void DrawMiniWave(SKCanvas canvas, SKRect rect, float[] samples, SKColor color)
+    {
+        int n = samples.Length;
+        int start = 0;
+        int searchLimit = n / 4;
+        for (int i = 1; i < searchLimit; i++)
+        {
+            if (samples[i - 1] < 0f && samples[i] >= 0f)
+            {
+                start = i;
+                break;
+            }
+        }
+
+        int count = n - start;
+        if (count < 2)
+            return;
+
+        float left = rect.Left + 2f;
+        float w = Math.Max(1f, rect.Width - 4f);
+        float midY = (rect.Top + rect.Bottom) * 0.5f;
+        float amp = (rect.Height - 6f) * 0.46f;
+
+        using var path = new SKPath();
+        for (int i = 0; i < count; i++)
+        {
+            float x = left + (float)i / (count - 1) * w;
+            float s = Math.Clamp(samples[start + i], -1f, 1f);
+            float y = midY - s * amp;
+            if (i == 0) path.MoveTo(x, y);
+            else path.LineTo(x, y);
+        }
+
+        using var paint = new SKPaint
+        {
+            Color = color,
+            IsStroke = true,
+            StrokeWidth = 1.2f,
+            IsAntialias = true,
+        };
+        canvas.DrawPath(path, paint);
+    }
+}

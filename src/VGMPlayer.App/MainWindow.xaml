@@ -185,8 +185,39 @@
                     <!-- Tab 2: Chip Mixer -->
                     <TabItem Header="チップミキサー">
                         <DockPanel Background="{DynamicResource BgBrush}">
-                            <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,8">
-                                <TextBlock Text="各音源トラック（制御後 AFTER レベル / Gain / Mute / Solo）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                            <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,5">
+                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                                            <ToggleButton x:Name="ChipWaveToggle" Content="波形" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                          ToolTip="チップ別ミニオシロスコープの表示 ON/OFF"
+                                                          Checked="ChipWaveToggle_Changed" Unchecked="ChipWaveToggle_Changed" />
+                                            <Button x:Name="ChipTapPointBtn" Content="AFTER" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                    ToolTip="メーター・波形の取得ポイントを切替（AFTER: 制御後 / BEFORE: 制御前）"
+                                                    Click="ChipTapPoint_Click" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="M/S解除" Padding="7,2" FontSize="11" Margin="0,0,4,0"
+                                                    ToolTip="全チップおよびチャンネルの Mute / Solo を解除"
+                                                    Click="ClearChipMuteSolo_Click" />
+                                            <Button Content="全リセット" Padding="7,2" FontSize="11"
+                                                    ToolTip="全チップの Gain / Mute / Solo とチャンネル制御をリセット"
+                                                    Click="ResetChipMixer_Click" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                                            <Button x:Name="SaveChipBalanceBtn" Content="この曲のバランスを保存" Padding="7,2" FontSize="10.5" Margin="0,0,4,0"
+                                                    ToolTip="現在のチップ別 Gain / Mute / Solo をこの曲の個別設定として保存"
+                                                    Click="SaveChipBalance_Click" />
+                                            <Button x:Name="ClearChipBalanceBtn" Content="保存解除" Padding="7,2" FontSize="10.5"
+                                                    ToolTip="この曲に保存されたチップバランスを解除"
+                                                    Click="ClearChipBalance_Click" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="ChipBalanceStatusText" FontSize="10.5" Foreground="{DynamicResource AccentBrush}"
+                                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                    </DockPanel>
+                                </StackPanel>
                             </Border>
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
                                 <StackPanel x:Name="ChipMixerPanel" />

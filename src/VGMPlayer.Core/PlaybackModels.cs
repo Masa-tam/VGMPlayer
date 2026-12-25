@@ -67,6 +67,7 @@ public sealed record TrackPlaybackSettings
     public IReadOnlyDictionary<VgmChipKey, string>? CoreChoices { get; init; }
     public IReadOnlyList<(uint ChipId, uint Variant, uint Instance)>? UsedChips { get; init; }
     public IReadOnlyList<ResolvedChipCoreVersion>? ResolvedCoreVersions { get; init; }
+    public IReadOnlyDictionary<VgmChipKey, (double Gain, bool Mute, bool Solo)>? InitialChipControls { get; init; }
 
     public string ComputeAnalysisConfigHash()
     {
@@ -316,6 +317,27 @@ public interface IAudioOutput : IDisposable
     void Resume();
 }
 
+public sealed record ChipVoiceView(
+    uint Id,
+    string Name,
+    VgmVoiceKind Kind,
+    bool CanMute,
+    bool CanState,
+    bool Mute,
+    bool Solo,
+    bool HasActive,
+    bool Active,
+    bool HasKeyOn,
+    bool KeyOn,
+    bool HasFrequency,
+    double FrequencyHz,
+    bool HasLevel,
+    uint Level,
+    bool HasInstrument,
+    uint Instrument,
+    bool HasPan,
+    uint PanMask);
+
 public sealed record ChipTrackView(
     VgmChipKey Key,
     string DisplayName,
@@ -328,7 +350,21 @@ public sealed record ChipTrackView(
     float PeakLeftDb,
     float PeakRightDb,
     float RmsLeftDb,
-    float RmsRightDb);
+    float RmsRightDb,
+    uint Channels = 2,
+    ulong RateNum = 48000,
+    ulong RateDen = 1,
+    VgmSelection Selection = VgmSelection.Default,
+    float PeakHoldLeftDb = -90f,
+    float PeakHoldRightDb = -90f,
+    bool Clipped = false,
+    float[]? WaveformLeft = null,
+    float[]? WaveformRight = null,
+    float RegisterActivity = 0f,
+    float StreamActivity = 0f,
+    bool SupportsVoices = false,
+    bool CanVoiceSolo = false,
+    IReadOnlyList<ChipVoiceView>? Voices = null);
 
 public sealed record VisualizerSnapshot(
     PlaybackStatus Status,
@@ -361,4 +397,5 @@ public sealed record VisualizerSnapshot(
     float[] WaveformRight,
     IReadOnlyList<ChipTrackView> Chips,
     IReadOnlyList<VgmDiagnosticInfo> Warnings,
-    string? LastErrorMessage);
+    string? LastErrorMessage,
+    VgmTapPoint ChipTapPoint = VgmTapPoint.After);

@@ -28,7 +28,8 @@
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Content="未解析スキャン" Margin="8,0,6,0" Click="AnalyzeAll_Click" ToolTip="未解析トラックの LUFS を一括事前解析" />
+                    <Button x:Name="RefreshLibraryBtn" Content="ライブラリ更新" Margin="8,0,6,0" Click="RefreshLibrary_Click"
+                            ToolTip="登録済みファイルの更新・リンク切れ復帰を検査し、メタデータと未解析 LUFS を同期" />
                     <Button Content="WAV出力" Margin="0,0,6,0" Click="ExportWav_Click" />
                     <Button Content="設定" Margin="0,0,6,0" Click="OpenSettings_Click" />
                     <Button x:Name="ThemeToggleBtn" Content="☀ / ☾" Width="54" Click="ToggleTheme_Click" ToolTip="ダーク/ライトテーマ切替" />

@@ -460,6 +460,19 @@ public sealed class VgmDatabase : IDisposable
         }
     }
 
+    public void UpdateTrackStatus(long trackId, string status)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE tracks SET status = $status WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$status", status);
+            cmd.Parameters.AddWithValue("$id", trackId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public List<TrackRecord> SearchTracks(TrackSearchQuery query)
     {
         lock (_sync)

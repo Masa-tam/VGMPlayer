@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private float _preMuteVolume = 0.85f;
     private bool _forceExit;
     private bool _isClosing;
+    private bool _isRefreshingLibrary;
     private bool _isDark = true;
 
     private Point _dragStartPoint;
@@ -325,7 +326,10 @@ public partial class MainWindow : Window
         _db.SaveSettings(_settings);
         UpdateParseModeButton();
         RefreshTrackList();
-        StatusMessageText.Text = $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。";
+        int queued = EnqueueAllTracksNeedingAnalysis();
+        StatusMessageText.Text = queued > 0
+            ? $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（{queued} 曲の LUFS を再解析中）。"
+            : $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。";
     }
 
     private void UiTimer_Tick(object? sender, EventArgs e)
@@ -1446,17 +1450,62 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AnalyzeAll_Click(object sender, RoutedEventArgs e)
+    private async void RefreshLibrary_Click(object sender, RoutedEventArgs e)
     {
-        int count = 0;
-        foreach (var tr in _visibleTracks)
+        if (_isRefreshingLibrary)
+            return;
+
+        _isRefreshingLibrary = true;
+        RefreshLibraryBtn.IsEnabled = false;
+        StatusMessageText.Text = "ライブラリを更新中...";
+        var settingsSnapshot = _settings.Clone();
+        int queuedAnalysis = 0;
+        var progress = new Progress<(int Done, int Total, string File)>(p =>
+            StatusMessageText.Text = $"ライブラリ検査中 ({p.Done}/{p.Total}): {p.File}");
+
+        try
         {
-            if (!tr.IsMissing && _analyzer.EnqueueIfNeeded(tr, _settings))
-                count++;
+            var result = await Task.Run(() => LibraryScanner.RefreshLibrary(
+                _db,
+                settingsSnapshot,
+                progress,
+                onTrackNeedsAnalysis: (id, invalidate) =>
+                {
+                    if (invalidate)
+                        _analyzer.InvalidateTrack(id);
+                    var tr = _db.GetTrackById(id);
+                    if (tr is not null && _analyzer.EnqueueIfNeeded(tr, settingsSnapshot))
+                        Interlocked.Increment(ref queuedAnalysis);
+                }));
+
+            RefreshPlaylists();
+            RefreshTrackList();
+            RefreshCurrentTrackLoudness();
+
+            var parts = new List<string> { $"検査 {result.CheckedCount} 曲" };
+            if (result.UpdatedCount > 0) parts.Add($"更新 {result.UpdatedCount}");
+            if (result.RecoveredCount > 0) parts.Add($"復帰 {result.RecoveredCount}");
+            if (result.MissingCount > 0) parts.Add($"欠損 {result.MissingCount}");
+            if (result.ErrorCount > 0) parts.Add($"エラー {result.ErrorCount}");
+            if (queuedAnalysis > 0) parts.Add($"LUFS 解析投入 {queuedAnalysis}");
+
+            StatusMessageText.Text = $"ライブラリ更新完了: {string.Join(" / ", parts)}";
+
+            if (result.Errors.Count > 0)
+            {
+                MessageBox.Show(
+                    this,
+                    string.Join("\n", result.Errors.Take(15)),
+                    "一部ファイルの更新に失敗",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
-        StatusMessageText.Text = count > 0
-            ? $"{count} 曲の LUFS 解析をキューに投入しました。"
-            : "未解析の曲はありません。";
+        finally
+        {
+            _isRefreshingLibrary = false;
+            RefreshLibraryBtn.IsEnabled = true;
+        }
     }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)

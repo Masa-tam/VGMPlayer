@@ -782,6 +782,98 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void LibraryScanner_RefreshLibrary_DetectsModifiedMissingRecoveredAndUnanalyzedTracks()
+    {
+        string modifiedPath = Path.Combine(_tempDir, "modified.vgm");
+        string missingPath = Path.Combine(_tempDir, "missing.vgm");
+        string unanalyzedPath = Path.Combine(_tempDir, "unanalyzed.vgm");
+
+        File.WriteAllBytes(modifiedPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+        File.WriteAllBytes(missingPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+        File.WriteAllBytes(unanalyzedPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "refresh.db"));
+        var settings = new AppSettings();
+        long modId = db.UpsertTrack(LibraryScanner.ScanFile(modifiedPath, settings.DefaultParseMode));
+        long missId = db.UpsertTrack(LibraryScanner.ScanFile(missingPath, settings.DefaultParseMode));
+        long unanId = db.UpsertTrack(LibraryScanner.ScanFile(unanalyzedPath, settings.DefaultParseMode));
+
+        // Seed stale/old analysis on the track that will be modified
+        var modRec = db.GetTrackById(modId)!;
+        var modHash = VgmDatabase.ResolvePlaybackSettings(modRec, settings).ComputeAnalysisConfigHash();
+        db.SaveAnalysis(new TrackAnalysisRecord(modId, modHash, -15.0, -1.0, -2.0, modRec.Ticks, DateTime.UtcNow.ToString("O")));
+
+        // Modify file and delete missing file
+        File.WriteAllBytes(modifiedPath, BuildTestSilentVgm());
+        File.SetLastWriteTimeUtc(modifiedPath, DateTime.UtcNow.AddSeconds(5));
+        File.Delete(missingPath);
+
+        using var worker = new AnalysisWorker(db);
+        int done1 = 0;
+        var firstBatchDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += rec =>
+        {
+            if (rec.TrackId == modId || rec.TrackId == unanId)
+            {
+                if (Interlocked.Increment(ref done1) == 2)
+                    firstBatchDone.Set();
+            }
+        };
+
+        var res1 = LibraryScanner.RefreshLibrary(
+            db,
+            settings,
+            onTrackNeedsAnalysis: (id, invalidate) =>
+            {
+                if (invalidate)
+                    worker.InvalidateTrack(id);
+                var tr = db.GetTrackById(id);
+                if (tr is not null)
+                    worker.EnqueueIfNeeded(tr, settings);
+            });
+
+        Assert.Equal(3, res1.CheckedCount);
+        Assert.Equal(1, res1.UpdatedCount);
+        Assert.Equal(0, res1.RecoveredCount);
+        Assert.Equal(1, res1.MissingCount);
+        Assert.Equal(0, res1.ErrorCount);
+        Assert.Equal("欠損", db.GetTrackById(missId)!.Status);
+        Assert.Equal(45328UL, db.GetTrackById(modId)!.Ticks);
+        Assert.True(firstBatchDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Equal(-99.0, db.GetTrackById(modId)!.Analysis!.IntegratedLufs);
+        Assert.NotNull(db.GetTrackById(unanId)!.Analysis);
+
+        // Restore missing file and refresh again
+        File.WriteAllBytes(missingPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+        var recoveredDone = new ManualResetEventSlim(false);
+        worker.AnalysisCompleted += rec =>
+        {
+            if (rec.TrackId == missId)
+                recoveredDone.Set();
+        };
+
+        var res2 = LibraryScanner.RefreshLibrary(
+            db,
+            settings,
+            onTrackNeedsAnalysis: (id, invalidate) =>
+            {
+                if (invalidate)
+                    worker.InvalidateTrack(id);
+                var tr = db.GetTrackById(id);
+                if (tr is not null)
+                    worker.EnqueueIfNeeded(tr, settings);
+            });
+
+        Assert.Equal(3, res2.CheckedCount);
+        Assert.Equal(0, res2.UpdatedCount);
+        Assert.Equal(1, res2.RecoveredCount);
+        Assert.Equal(0, res2.MissingCount);
+        Assert.Equal("Ok", db.GetTrackById(missId)!.Status);
+        Assert.True(recoveredDone.Wait(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(db.GetTrackById(missId)!.Analysis);
+    }
+
+    [Fact]
     public void LoudnessMeter_ComputePlaylistLufs_UsesDurationWeightedEnergyAverage()
     {
         // Empty or silent-only -> null

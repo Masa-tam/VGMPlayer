@@ -2,6 +2,15 @@ using VGMPlayer.Native;
 
 namespace VGMPlayer.Data;
 
+public sealed record LibraryRefreshResult(
+    int CheckedCount,
+    int UpdatedCount,
+    int RecoveredCount,
+    int MissingCount,
+    int ErrorCount,
+    List<long> TouchedTrackIds,
+    List<string> Errors);
+
 public static class LibraryScanner
 {
     public static readonly string[] SupportedExtensions = [".vgm", ".vgz"];
@@ -118,5 +127,88 @@ public static class LibraryScanner
         }
 
         return trackIds;
+    }
+
+    public static LibraryRefreshResult RefreshLibrary(
+        VgmDatabase db,
+        AppSettings settings,
+        IProgress<(int Done, int Total, string File)>? progress = null,
+        CancellationToken cancellationToken = default,
+        Action<long, bool>? onTrackNeedsAnalysis = null)
+    {
+        var tracks = db.SearchTracks(new TrackSearchQuery());
+        var touchedIds = new List<long>();
+        var errors = new List<string>();
+        int updatedCount = 0;
+        int recoveredCount = 0;
+        int missingCount = 0;
+        int errorCount = 0;
+
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var tr = tracks[i];
+            var fi = new FileInfo(tr.Path);
+
+            if (!fi.Exists)
+            {
+                missingCount++;
+                if (!string.Equals(tr.Status, "欠損", StringComparison.Ordinal))
+                {
+                    db.UpdateTrackStatus(tr.Id, "欠損");
+                    touchedIds.Add(tr.Id);
+                }
+            }
+            else
+            {
+                bool wasBad = !string.Equals(tr.Status, "Ok", StringComparison.Ordinal);
+                string diskMtime = fi.LastWriteTimeUtc.ToString("O");
+                bool metadataChanged = wasBad ||
+                                       fi.Length != tr.FileSize ||
+                                       !string.Equals(diskMtime, tr.MtimeUtc, StringComparison.Ordinal);
+
+                if (metadataChanged)
+                {
+                    try
+                    {
+                        var parseMode = tr.Override?.ParseMode ?? settings.DefaultParseMode;
+                        var scanned = ScanFile(tr.Path, parseMode);
+                        long id = db.UpsertTrack(scanned, out bool fileChanged);
+                        touchedIds.Add(id);
+                        if (wasBad)
+                            recoveredCount++;
+                        else
+                            updatedCount++;
+
+                        onTrackNeedsAnalysis?.Invoke(id, fileChanged || wasBad);
+                    }
+                    catch (Exception ex)
+                    {
+                        errorCount++;
+                        errors.Add($"{Path.GetFileName(tr.Path)}: {ex.Message}");
+                        if (!string.Equals(tr.Status, "エラー", StringComparison.Ordinal))
+                        {
+                            db.UpdateTrackStatus(tr.Id, "エラー");
+                            touchedIds.Add(tr.Id);
+                        }
+                    }
+                }
+                else
+                {
+                    onTrackNeedsAnalysis?.Invoke(tr.Id, false);
+                }
+            }
+
+            progress?.Report((i + 1, tracks.Count, Path.GetFileName(tr.Path)));
+        }
+
+        return new LibraryRefreshResult(
+            tracks.Count,
+            updatedCount,
+            recoveredCount,
+            missingCount,
+            errorCount,
+            touchedIds,
+            errors);
     }
 }

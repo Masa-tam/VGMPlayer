@@ -63,6 +63,7 @@ public partial class MainWindow : Window
 
     // Chip mixer UI cache keyed by track keys
     private string _chipMixerSignature = string.Empty;
+    private string? _chipMixerTrackPath;
     private bool _suppressChipMixerEvents;
     private readonly Dictionary<VgmChipKey, ChipRowUi> _chipRows = [];
 
@@ -76,6 +77,7 @@ public partial class MainWindow : Window
         public required ToggleButton MuteBtn { get; init; }
         public required ToggleButton SoloBtn { get; init; }
         public ChipVoiceView? LatestVoice { get; set; }
+        public ChipVoiceView? LastPcmVoice { get; set; }
     }
 
     private sealed class ChipRowUi
@@ -468,10 +470,11 @@ public partial class MainWindow : Window
         UpdateChipBalanceStatusUi(snap.CurrentFilePath);
 
         string sig = string.Join("|", snap.Chips.Select(c =>
-            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{c.Voices?.Count ?? 0}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
+            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{c.Voices?.Count ?? 0}:{(c.Voices?.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm) == true ? 1 : 0)}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
         if (sig != _chipMixerSignature)
         {
             _chipMixerSignature = sig;
+            _chipMixerTrackPath = snap.CurrentFilePath;
             ChipMixerPanel.Children.Clear();
             _chipRows.Clear();
 
@@ -621,15 +624,16 @@ public partial class MainWindow : Window
                     var voiceList = new StackPanel { Margin = new Thickness(2, 4, 2, 0) };
 
                     string chipDisplay = $"{chip.DisplayName} #{chip.Key.Instance}";
+                    bool showPcmCol = chip.Voices.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm);
                     foreach (var v in chip.Voices)
                     {
-                        var vRow = new Grid { Margin = new Thickness(0, 1, 0, 2) };
+                        var vRow = new Grid { Height = 20, Margin = new Thickness(0, 1, 0, 1) };
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showPcmCol ? new GridLength(36) : new GridLength(0) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showMuteSolo ? new GridLength(24) : new GridLength(0) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showMuteSolo ? new GridLength(24) : new GridLength(0) });
 
@@ -687,14 +691,20 @@ public partial class MainWindow : Window
                         Grid.SetColumn(levelBar, 4);
 
                         uint voiceId = v.Id;
+                        bool isPcmRow = v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm;
                         var pcmEditBtn = new Button
                         {
                             Content = "補正",
-                            FontSize = 9,
-                            Padding = new Thickness(4, 0, 4, 0),
-                            Margin = new Thickness(0, 0, 3, 0),
+                            Width = 32,
                             Height = 18,
-                            Visibility = Visibility.Collapsed,
+                            FontSize = 9,
+                            Padding = new Thickness(2, 0, 2, 0),
+                            Margin = new Thickness(0, 0, 3, 0),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Visibility = isPcmRow ? Visibility.Visible : Visibility.Hidden,
+                            IsEnabled = false,
+                            Opacity = 0.35,
                             ToolTip = "この PCM 素材の基準音程を手動補正",
                         };
                         Grid.SetColumn(pcmEditBtn, 5);
@@ -742,9 +752,12 @@ public partial class MainWindow : Window
                         };
                         pcmEditBtn.Click += (_, _) =>
                         {
-                            if (vrUi.LatestVoice is { } latest && latest.PcmCacheKey is not null)
+                            var target = vrUi.LatestVoice?.PcmCacheKey is not null
+                                ? vrUi.LatestVoice
+                                : vrUi.LastPcmVoice;
+                            if (target is not null && target.PcmCacheKey is not null)
                             {
-                                var dlg = new PcmPitchDialog(chipDisplay, latest, _pcmPitchService) { Owner = this };
+                                var dlg = new PcmPitchDialog(chipDisplay, target, _pcmPitchService) { Owner = this };
                                 dlg.ShowDialog();
                             }
                         };
@@ -769,6 +782,15 @@ public partial class MainWindow : Window
                 card.Child = stack;
                 ChipMixerPanel.Children.Add(card);
                 _chipRows[key] = rowUi;
+            }
+        }
+        else if (!string.Equals(_chipMixerTrackPath, snap.CurrentFilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _chipMixerTrackPath = snap.CurrentFilePath;
+            foreach (var row in _chipRows.Values)
+            {
+                foreach (var vr in row.Voices.Values)
+                    vr.LastPcmVoice = null;
             }
         }
 
@@ -856,7 +878,31 @@ public partial class MainWindow : Window
 
                         vr.PanText.Text = v.HasPan ? FormatPanMask(v.PanMask) : string.Empty;
                         vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
-                        vr.PcmEditBtn.Visibility = v.IsPcmVoice && v.PcmCacheKey is not null ? Visibility.Visible : Visibility.Collapsed;
+                        if (v.IsPcmVoice && v.PcmCacheKey is not null && v.PcmSampleKey is not null)
+                        {
+                            if (v.PcmSpeed > 0.0 || vr.LastPcmVoice is null ||
+                                !string.Equals(vr.LastPcmVoice.PcmCacheKey, v.PcmCacheKey, StringComparison.Ordinal))
+                            {
+                                vr.LastPcmVoice = v;
+                            }
+                        }
+
+                        bool isPcmVoiceRow = v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm;
+                        if (isPcmVoiceRow)
+                        {
+                            bool canEdit = vr.LastPcmVoice is not null;
+                            if (vr.PcmEditBtn.Visibility != Visibility.Visible)
+                                vr.PcmEditBtn.Visibility = Visibility.Visible;
+                            if (vr.PcmEditBtn.IsEnabled != canEdit)
+                                vr.PcmEditBtn.IsEnabled = canEdit;
+                            double targetOpacity = canEdit ? 1.0 : 0.35;
+                            if (Math.Abs(vr.PcmEditBtn.Opacity - targetOpacity) > 0.01)
+                                vr.PcmEditBtn.Opacity = targetOpacity;
+                        }
+                        else if (vr.PcmEditBtn.Visibility != Visibility.Hidden)
+                        {
+                            vr.PcmEditBtn.Visibility = Visibility.Hidden;
+                        }
 
                         if (vr.MuteBtn.IsChecked != v.Mute)
                             vr.MuteBtn.IsChecked = v.Mute;

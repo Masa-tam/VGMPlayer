@@ -38,6 +38,9 @@ public sealed record BankSettings
     public string? OpnaRhythmPath { get; init; }
     public bool CheckOpnaCrc { get; init; }
     public uint OpnaCrc32 { get; init; }
+    public string? Opl4RomPath { get; init; }
+    public bool CheckOpl4Crc { get; init; }
+    public uint Opl4Crc32 { get; init; }
     public string? OpllMelodyPath { get; init; }
     public string? OpllRhythmPath { get; init; }
     public string? OpllBankPath { get; init; }
@@ -73,6 +76,7 @@ public sealed record TrackPlaybackSettings
     {
         bool checkAll = UsedChips is null;
         bool hasOpna = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2608);
+        bool hasOpl4 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ymf278b);
         bool hasYm2413 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2413 && c.Variant == 0);
         bool hasVrc7 = checkAll || UsedChips!.Any(c => c.ChipId == (uint)VgmChipId.Ym2413 && c.Variant == 1);
 
@@ -84,6 +88,12 @@ public sealed record TrackPlaybackSettings
             sb.Append("opna:")
               .Append(Banks.OpnaRhythmPath ?? "").Append('|')
               .Append(Banks.CheckOpnaCrc ? Banks.OpnaCrc32.ToString("X8") : "").Append('|');
+        }
+        if (hasOpl4)
+        {
+            sb.Append("opl4:")
+              .Append(Banks.Opl4RomPath ?? "").Append('|')
+              .Append(Banks.CheckOpl4Crc ? Banks.Opl4Crc32.ToString("X8") : "").Append('|');
         }
         if (hasYm2413)
         {
@@ -215,6 +225,48 @@ public static class LoopOptionsBuilder
 
 public static class ExternalBankLoader
 {
+    public const int Opl4RomBytes = 2 * 1024 * 1024;
+
+    public static void OpenWithBanks(VgmPlayerHandle player, VgmOpenConfig opts, BankSettings banks)
+    {
+        ApplyTo(player, opts, banks);
+
+        bool hasOpl4 = player.GetChips().Any(c => c.Key.ChipId == VgmChipId.Ymf278b);
+        if (hasOpl4 && !string.IsNullOrWhiteSpace(banks.Opl4RomPath))
+        {
+            byte[] rom = ReadExactFile(banks.Opl4RomPath, Opl4RomBytes, "YMF278B (OPL4) 波形 ROM");
+            if (banks.CheckOpl4Crc)
+            {
+                uint actualCrc = ComputeCrc32(rom);
+                if (actualCrc != banks.Opl4Crc32)
+                    throw new InvalidDataException(
+                        $"YMF278B (OPL4) 波形 ROM の CRC32 が一致しません（期待: {banks.Opl4Crc32:X8}、実際: {actualCrc:X8}）。");
+            }
+
+            try
+            {
+                player.OpenWithOpl4Rom(opts, rom, banks.CheckOpl4Crc ? banks.Opl4Crc32 : null);
+                return;
+            }
+            catch (VgmPlayerException ex) when (ex.Status == VgmStatus.InvalidArgument && IsEmbeddedOpl4RomConflict(ex))
+            {
+                // Song already embeds its own 0x84 OPL4 ROM block; fall back cleanly to embedded ROM.
+                player.Open(opts);
+                return;
+            }
+        }
+
+        player.Open(opts);
+    }
+
+    private static bool IsEmbeddedOpl4RomConflict(VgmPlayerException ex)
+    {
+        string msg = ex.Diagnostic?.Message ?? ex.Message;
+        return msg.Contains("0x84", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("embedded", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("already", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void ApplyTo(VgmPlayerHandle player, VgmOpenConfig opts, BankSettings banks)
     {
         var chips = player.GetChips();

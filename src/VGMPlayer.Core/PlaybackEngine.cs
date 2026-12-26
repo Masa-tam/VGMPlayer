@@ -661,8 +661,7 @@ public sealed class PlaybackEngine : IDisposable
             var plan = LoopOptionsBuilder.Build(info, headerLoop, effectiveSettings, limits, defaults);
 
             ExternalBankLoader.ApplyCoreChoices(player, effectiveSettings.CoreChoices);
-            ExternalBankLoader.ApplyTo(player, plan.OpenConfig, effectiveSettings.Banks);
-            player.Open(plan.OpenConfig);
+            ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, effectiveSettings.Banks);
 
             var trackInfos = player.GetTracks();
             _tracks = trackInfos.Select(t =>

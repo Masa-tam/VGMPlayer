@@ -47,6 +47,9 @@ public partial class SettingsDialog : Window
         OpnaRhythmBox.Text = _settings.Banks.OpnaRhythmPath ?? string.Empty;
         CheckOpnaCrcCheck.IsChecked = _settings.Banks.CheckOpnaCrc;
         OpnaCrcBox.Text = _settings.Banks.OpnaCrc32 != 0 ? _settings.Banks.OpnaCrc32.ToString("X8") : string.Empty;
+        Opl4RomBox.Text = _settings.Banks.Opl4RomPath ?? string.Empty;
+        CheckOpl4CrcCheck.IsChecked = _settings.Banks.CheckOpl4Crc;
+        Opl4CrcBox.Text = _settings.Banks.Opl4Crc32 != 0 ? _settings.Banks.Opl4Crc32.ToString("X8") : string.Empty;
         OpllBankBox.Text = _settings.Banks.OpllBankPath ?? string.Empty;
         OpllMelodyBox.Text = _settings.Banks.OpllMelodyPath ?? string.Empty;
         OpllRhythmBox.Text = _settings.Banks.OpllRhythmPath ?? string.Empty;
@@ -152,6 +155,18 @@ public partial class SettingsDialog : Window
             }
         }
 
+        uint opl4Crc = 0;
+        bool checkOpl4Crc = CheckOpl4CrcCheck.IsChecked == true;
+        if (checkOpl4Crc)
+        {
+            if (!uint.TryParse(Opl4CrcBox.Text.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+                NumberStyles.HexNumber, CultureInfo.InvariantCulture, out opl4Crc))
+            {
+                ShowInvalid("YMF278B (OPL4) 波形 ROM の CRC32 は 16 進数で入力してください。");
+                return;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(OpllBankBox.Text) &&
             (!string.IsNullOrWhiteSpace(OpllMelodyBox.Text) || !string.IsNullOrWhiteSpace(OpllRhythmBox.Text)))
         {
@@ -180,6 +195,9 @@ public partial class SettingsDialog : Window
             OpnaRhythmPath = NullIfEmpty(OpnaRhythmBox.Text),
             CheckOpnaCrc = checkOpnaCrc,
             OpnaCrc32 = opnaCrc,
+            Opl4RomPath = NullIfEmpty(Opl4RomBox.Text),
+            CheckOpl4Crc = checkOpl4Crc,
+            Opl4Crc32 = opl4Crc,
             OpllBankPath = NullIfEmpty(OpllBankBox.Text),
             OpllMelodyPath = NullIfEmpty(OpllMelodyBox.Text),
             OpllRhythmPath = NullIfEmpty(OpllRhythmBox.Text),
@@ -203,6 +221,8 @@ public partial class SettingsDialog : Window
 
     private void BrowseOpna_Click(object sender, RoutedEventArgs e) => BrowseFile(OpnaRhythmBox, "OPNA リズム ROM (*.rom;*.bin)|*.rom;*.bin|すべて|*.*");
     private void ClearOpna_Click(object sender, RoutedEventArgs e) => OpnaRhythmBox.Text = string.Empty;
+    private void BrowseOpl4_Click(object sender, RoutedEventArgs e) => BrowseFile(Opl4RomBox, "OPL4 波形 ROM (*.rom;*.bin)|*.rom;*.bin|すべて|*.*");
+    private void ClearOpl4_Click(object sender, RoutedEventArgs e) => Opl4RomBox.Text = string.Empty;
     private void BrowseOpllBank_Click(object sender, RoutedEventArgs e) => BrowseFile(OpllBankBox, "YM2413 一体バンク (*.bin)|*.bin|すべて|*.*");
     private void ClearOpllBank_Click(object sender, RoutedEventArgs e) => OpllBankBox.Text = string.Empty;
     private void BrowseOpllMelody_Click(object sender, RoutedEventArgs e) => BrowseFile(OpllMelodyBox, "YM2413 旋律音色 (*.bin)|*.bin|すべて|*.*");

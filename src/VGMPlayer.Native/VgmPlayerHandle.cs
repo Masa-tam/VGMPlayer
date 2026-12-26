@@ -218,6 +218,54 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         }
     }
 
+    public void OpenWithOpl4Rom(VgmOpenConfig? config, ReadOnlySpan<byte> opl4Rom, uint? expectedCrc32 = null)
+    {
+        ThrowIfDisposed();
+        if (opl4Rom.IsEmpty)
+            throw new ArgumentException("OPL4 ROM data cannot be empty.", nameof(opl4Rom));
+
+        fixed (byte* pRom = opl4Rom)
+        {
+            var romBytes = new VgmPlayerBytes { Data = pRom, Size = (ulong)opl4Rom.Length };
+            uint crcVal = expectedCrc32 ?? 0;
+            uint* pCrc = expectedCrc32.HasValue ? &crcVal : null;
+
+            if (config is null)
+            {
+                Check((VgmStatus)_lib.Api->OpenWithOpl4Rom(_handle, null, romBytes, pCrc), "open_with_opl4_rom");
+                return;
+            }
+
+            fixed (byte* pOpllMelody = config.OpllMelody)
+            fixed (byte* pVrc7Melody = config.Vrc7Melody)
+            fixed (byte* pOpnaRhythm = config.OpnaRhythm)
+            fixed (byte* pOpllRhythm = config.OpllRhythm)
+            fixed (byte* pOpllBank = config.OpllBank)
+            {
+                var raw = new VgmPlayerOptions
+                {
+                    StructSize = (uint)sizeof(VgmPlayerOptions),
+                    Rate = config.Rate,
+                    LoopMode = (uint)config.LoopMode,
+                    Quality = (uint)config.Quality,
+                    Repeats = config.Repeats,
+                    LimitTicks = config.LimitTicks,
+                    FadeSeconds = config.FadeSeconds,
+                    MasterGain = config.MasterGain,
+                    OpllMelody = MakeBytes(pOpllMelody, config.OpllMelody),
+                    Vrc7Melody = MakeBytes(pVrc7Melody, config.Vrc7Melody),
+                    OpnaRhythm = MakeBytes(pOpnaRhythm, config.OpnaRhythm),
+                    OpllRhythm = MakeBytes(pOpllRhythm, config.OpllRhythm),
+                    OpllBank = MakeBytes(pOpllBank, config.OpllBank),
+                    MelodyMode = config.MelodyMode,
+                    CheckCrc = config.CheckCrc ? 1u : 0u,
+                    OpnaCrc32 = config.OpnaCrc32,
+                };
+                Check((VgmStatus)_lib.Api->OpenWithOpl4Rom(_handle, &raw, romBytes, pCrc), "open_with_opl4_rom");
+            }
+        }
+    }
+
     public VgmPositionInfo GetPosition()
     {
         ThrowIfDisposed();

@@ -117,10 +117,10 @@
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="外部音色 / OPNA ROM">
+            <TabItem Header="外部音色 / ROM">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel>
-                        <TextBlock Text="※ 空欄の場合は内蔵 MIT 音色（YM2413 / VRC7）を使用します。OPNA リズム ROM は YM2608 を含む曲にのみ適用されます。"
+                        <TextBlock Text="※ 空欄の場合は内蔵 MIT 音色（YM2413 / VRC7）を使用します。OPNA リズム ROM は YM2608 を含む曲に、YMF278B (OPL4) 波形 ROM は内蔵 ROM (0x84) を含まない YMF278B 曲に適用されます（曲内 ROM がある場合は自動的に曲内 ROM を優先）。"
                                    TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,12" />
 
                         <TextBlock Text="YM2608 (OPNA) リズム ROM (8,192 バイト)" FontWeight="SemiBold" Margin="0,0,0,4" />
@@ -138,6 +138,23 @@
                             <CheckBox x:Name="CheckOpnaCrcCheck" Content="CRC32 を照合する (16進):" VerticalAlignment="Center" Margin="0,0,8,0"
                                       Foreground="{DynamicResource TextBrush}" />
                             <TextBox x:Name="OpnaCrcBox" Width="120" Padding="6,3" />
+                        </StackPanel>
+
+                        <TextBlock Text="YMF278B (OPL4) 波形 ROM (2 MiB / 2,097,152 バイト)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="Opl4RomBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="72" Margin="6,0,0,0" Click="BrowseOpl4_Click" />
+                            <Button Grid.Column="2" Content="クリア" Width="60" Margin="6,0,0,0" Click="ClearOpl4_Click" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <CheckBox x:Name="CheckOpl4CrcCheck" Content="CRC32 を照合する (16進):" VerticalAlignment="Center" Margin="0,0,8,0"
+                                      Foreground="{DynamicResource TextBrush}" />
+                            <TextBox x:Name="Opl4CrcBox" Width="120" Padding="6,3" />
                         </StackPanel>
 
                         <TextBlock Text="YM2413 一体音色バンク (144 バイト、旋律・リズム個別指定と排他)" FontWeight="SemiBold" Margin="0,0,0,4" />

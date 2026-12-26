@@ -31,6 +31,7 @@ public partial class TrackOverrideDialog : Window
         SelectByTag(ParseModeCombo, ov?.ParseMode?.ToString() ?? string.Empty);
 
         OpnaRhythmBox.Text = ov?.OpnaRhythmPath ?? string.Empty;
+        Opl4RomBox.Text = ov?.Opl4RomPath ?? string.Empty;
         OpllBankBox.Text = ov?.OpllBankPath ?? string.Empty;
         OpllMelodyBox.Text = ov?.OpllMelodyPath ?? string.Empty;
         OpllRhythmBox.Text = ov?.OpllRhythmPath ?? string.Empty;
@@ -91,8 +92,7 @@ public partial class TrackOverrideDialog : Window
 
             var plan = LoopOptionsBuilder.Build(info, headerLoop, settings, limits, defaults);
             ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
-            ExternalBankLoader.ApplyTo(player, plan.OpenConfig, settings.Banks);
-            player.Open(plan.OpenConfig);
+            ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
 
             var warns = player.GetWarnings();
             if (warns.Count == 0)
@@ -159,6 +159,7 @@ public partial class TrackOverrideDialog : Window
             return;
         }
 
+        string? opl4Path = NullIfEmpty(Opl4RomBox.Text);
         ResultOverride = new TrackOverrideRecord
         {
             TrackId = _track.Id,
@@ -170,6 +171,11 @@ public partial class TrackOverrideDialog : Window
             CoreChoices = _track.Override?.CoreChoices,
             ChipControls = _track.Override?.ChipControls,
             OpnaRhythmPath = NullIfEmpty(OpnaRhythmBox.Text),
+            Opl4RomPath = opl4Path,
+            CheckOpnaCrc = _track.Override?.CheckOpnaCrc,
+            OpnaCrc32 = _track.Override?.OpnaCrc32,
+            CheckOpl4Crc = opl4Path is not null ? _track.Override?.CheckOpl4Crc : null,
+            Opl4Crc32 = opl4Path is not null ? _track.Override?.Opl4Crc32 : null,
             OpllBankPath = NullIfEmpty(OpllBankBox.Text),
             OpllMelodyPath = NullIfEmpty(OpllMelodyBox.Text),
             OpllRhythmPath = NullIfEmpty(OpllRhythmBox.Text),
@@ -186,6 +192,7 @@ public partial class TrackOverrideDialog : Window
     }
 
     private void BrowseOpna_Click(object sender, RoutedEventArgs e) => Browse(OpnaRhythmBox);
+    private void BrowseOpl4_Click(object sender, RoutedEventArgs e) => Browse(Opl4RomBox);
     private void BrowseOpllBank_Click(object sender, RoutedEventArgs e) => Browse(OpllBankBox);
     private void BrowseOpllMelody_Click(object sender, RoutedEventArgs e) => Browse(OpllMelodyBox);
     private void BrowseOpllRhythm_Click(object sender, RoutedEventArgs e) => Browse(OpllRhythmBox);

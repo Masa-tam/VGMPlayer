@@ -48,8 +48,7 @@ public static class WavExporter
             throw new InvalidOperationException("無期限ループ設定の曲は WAV 出力できません。");
 
         ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
-        ExternalBankLoader.ApplyTo(player, plan.OpenConfig, settings.Banks);
-        player.Open(plan.OpenConfig);
+        ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
 
         if (export.ApplyDsp && export.ApplyChipControls && export.ChipControls is not null)
         {

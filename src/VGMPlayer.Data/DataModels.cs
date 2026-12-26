@@ -131,6 +131,9 @@ public sealed class TrackOverrideRecord
     public string? OpnaRhythmPath { get; set; }
     public bool? CheckOpnaCrc { get; set; }
     public uint? OpnaCrc32 { get; set; }
+    public string? Opl4RomPath { get; set; }
+    public bool? CheckOpl4Crc { get; set; }
+    public uint? Opl4Crc32 { get; set; }
     public string? OpllMelodyPath { get; set; }
     public string? OpllRhythmPath { get; set; }
     public string? OpllBankPath { get; set; }

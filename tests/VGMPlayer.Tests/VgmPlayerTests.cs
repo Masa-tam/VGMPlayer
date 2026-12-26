@@ -36,7 +36,7 @@ public sealed class VgmPlayerTests : IDisposable
     {
         var lib = VgmPlayLibrary.Load();
         Assert.NotEqual(IntPtr.Zero, lib.Handle);
-        Assert.Equal(280, sizeof(VgmPlayerApiV1));
+        Assert.Equal(288, sizeof(VgmPlayerApiV1));
         Assert.Equal(88, sizeof(VgmPeakInfoV1));
         Assert.Equal(96, sizeof(VgmVoicePeakV1));
         Assert.Equal(56, sizeof(VgmPlayerPeakApiV1));
@@ -587,12 +587,20 @@ public sealed class VgmPlayerTests : IDisposable
 
         var nes = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.NesApu, 0, 0, null);
         var pwm = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Pwm, 0, 0, null);
+        var oki = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Okim6258, 0, 0, null);
+        var opl4 = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Ymf278b, 0, 0, null);
         Assert.NotNull(nes);
         Assert.NotNull(pwm);
+        Assert.NotNull(oki);
+        Assert.NotNull(opl4);
         Assert.Equal("tetorica.nes", nes!.Id);
         Assert.Equal("1.0.1", nes.Version);
         Assert.Equal("tetorica.pwm", pwm!.Id);
         Assert.Equal("1.0.0", pwm.Version);
+        Assert.Equal("mame.okim6258", oki!.Id);
+        Assert.Equal("1.2.1", oki.Version);
+        Assert.Equal("ymfm.opl4", opl4!.Id);
+        Assert.Equal("1.2.0", opl4.Version);
 
         var baseSettings = new TrackPlaybackSettings
         {
@@ -1844,6 +1852,145 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal(PlaybackStatus.Playing, finalSnap.Status);
         Assert.True(finalSnap.PositionSeconds > 0.30, $"Expected position > 0.30s after draining, got {finalSnap.PositionSeconds:F3}s");
         engine.Stop();
+    }
+
+    [Fact]
+    public void NativeLibrary_110Rc3_Opl4ExternalRom_AndEmbeddedFallback()
+    {
+        byte[] rom = new byte[ExternalBankLoader.Opl4RomBytes];
+        for (int i = 0; i < 64; i++)
+            rom[i] = (byte)(i + 1);
+        uint validCrc = ExternalBankLoader.ComputeCrc32(rom);
+        string romPath = Path.Combine(_tempDir, "yrw801.rom");
+        File.WriteAllBytes(romPath, rom);
+
+        byte[] opl4NoRom = BuildTestYmf278bVgm(includeEmbedded0x84: false);
+        byte[] opl4WithEmbedded = BuildTestYmf278bVgm(includeEmbedded0x84: true);
+
+        // 1. Direct OpenWithOpl4Rom succeeds with valid CRC32
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4NoRom, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            player.OpenWithOpl4Rom(opts, rom, validCrc);
+            float[] stereo = new float[1024 * 2];
+            Assert.True(player.Pull(stereo, 1024) > 0);
+        }
+
+        // 2. Direct OpenWithOpl4Rom rejects wrong CRC32
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4NoRom, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            var ex = Assert.Throws<VgmPlayerException>(() => player.OpenWithOpl4Rom(opts, rom, validCrc ^ 1u));
+            Assert.Equal(VgmStatus.InvalidArgument, ex.Status);
+        }
+
+        // 3. ExternalBankLoader.OpenWithBanks succeeds with valid CRC and rejects mismatch
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4NoRom, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            ExternalBankLoader.OpenWithBanks(player, opts, new BankSettings
+            {
+                Opl4RomPath = romPath,
+                CheckOpl4Crc = true,
+                Opl4Crc32 = validCrc,
+            });
+            float[] stereo = new float[1024 * 2];
+            Assert.True(player.Pull(stereo, 1024) > 0);
+        }
+
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4NoRom, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            Assert.Throws<InvalidDataException>(() => ExternalBankLoader.OpenWithBanks(player, opts, new BankSettings
+            {
+                Opl4RomPath = romPath,
+                CheckOpl4Crc = true,
+                Opl4Crc32 = validCrc ^ 1u,
+            }));
+        }
+
+        // 4. Embedded 0x84 block: direct OpenWithOpl4Rom rejects, OpenWithBanks falls back cleanly
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4WithEmbedded, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            var ex = Assert.Throws<VgmPlayerException>(() => player.OpenWithOpl4Rom(opts, rom, null));
+            Assert.Equal(VgmStatus.InvalidArgument, ex.Status);
+        }
+
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(opl4WithEmbedded, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            ExternalBankLoader.OpenWithBanks(player, opts, new BankSettings
+            {
+                Opl4RomPath = romPath,
+            });
+            float[] stereo = new float[1024 * 2];
+            Assert.True(player.Pull(stereo, 1024) > 0);
+        }
+
+        // 5. Config hash changes for YMF278B tracks when Opl4RomPath changes, but not for SN76489 tracks
+        var opl4Base = new TrackPlaybackSettings
+        {
+            FilePath = "opl4.vgm",
+            UsedChips = [((uint)VgmChipId.Ymf278b, 0, 0)],
+            Banks = new BankSettings(),
+        };
+        var opl4WithRom = opl4Base with { Banks = new BankSettings { Opl4RomPath = romPath } };
+        Assert.NotEqual(opl4Base.ComputeAnalysisConfigHash(), opl4WithRom.ComputeAnalysisConfigHash());
+
+        var psgBase = new TrackPlaybackSettings
+        {
+            FilePath = "psg.vgm",
+            UsedChips = [((uint)VgmChipId.Sn76489, 0, 0)],
+            Banks = new BankSettings(),
+        };
+        var psgWithRom = psgBase with { Banks = new BankSettings { Opl4RomPath = romPath } };
+        Assert.Equal(psgBase.ComputeAnalysisConfigHash(), psgWithRom.ComputeAnalysisConfigHash());
+    }
+
+    private static byte[] BuildTestYmf278bVgm(bool includeEmbedded0x84)
+    {
+        var data = new List<byte>();
+        if (includeEmbedded0x84)
+        {
+            data.Add(0x67);
+            data.Add(0x66);
+            data.Add(0x84); // YMF278B ROM data block
+            Span<byte> hdr = stackalloc byte[12];
+            BinaryPrimitives.WriteUInt32LittleEndian(hdr.Slice(0, 4), 24u); // block size = 8 + 16
+            BinaryPrimitives.WriteUInt32LittleEndian(hdr.Slice(4, 4), 16u); // total ROM size
+            BinaryPrimitives.WriteUInt32LittleEndian(hdr.Slice(8, 4), 0u);  // start address
+            data.AddRange(hdr.ToArray());
+            data.AddRange(new byte[16]);
+        }
+
+        data.AddRange([
+            0xD0, 0x01, 0x05, 0x03, // enable OPL3 + OPL4 (NEW + NEW2)
+            0x61, 0x44, 0xAC,       // wait 44100 samples (1.0s)
+            0x66                    // end
+        ]);
+
+        byte[] vgm = new byte[0x80 + data.Count];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000160u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0x80u - 0x34u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x60, 4), 33868800u); // YMF278B clock
+        data.CopyTo(vgm, 0x80);
+        return vgm;
     }
 
     private static byte[] BuildTestDmgVgm()

@@ -292,8 +292,7 @@ public static class LoudnessAnalyzer
             FadeSeconds = 0,
             MasterGain = 1.0,
         };
-        ExternalBankLoader.ApplyTo(player, opts, settings.Banks);
-        player.Open(opts);
+        ExternalBankLoader.OpenWithBanks(player, opts, settings.Banks);
 
         var analyzedCores = player.GetTracks()
             .Select(t => new ResolvedChipCoreVersion(

@@ -225,7 +225,7 @@ public enum VgmChipId : uint
 public static class VgmConstants
 {
     public const uint PlayerMajor = 1;
-    public const uint PlayerMinor = 3;
+    public const uint PlayerMinor = 4;
     public const uint PcmApiMajor = 1;
     public const uint PcmApiMinor = 0;
     public const uint PeakApiMajor = 1;

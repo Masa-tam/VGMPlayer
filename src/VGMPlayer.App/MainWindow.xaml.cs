@@ -1232,6 +1232,9 @@ public partial class MainWindow : Window
            ov.OpnaRhythmPath is null &&
            ov.CheckOpnaCrc is null &&
            ov.OpnaCrc32 is null &&
+           ov.Opl4RomPath is null &&
+           ov.CheckOpl4Crc is null &&
+           ov.Opl4Crc32 is null &&
            ov.OpllMelodyPath is null &&
            ov.OpllRhythmPath is null &&
            ov.OpllBankPath is null &&

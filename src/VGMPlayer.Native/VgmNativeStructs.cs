@@ -402,4 +402,5 @@ public unsafe struct VgmPlayerApiV1
     public delegate* unmanaged[Cdecl]<IntPtr, VgmVoiceStateV1*, double, VgmPlayerPitch*, int> Pitch;
     public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPcmApiV1*> Pcm;
     public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPeakApiV1*> Peaks;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerOptions*, VgmPlayerBytes, uint*, int> OpenWithOpl4Rom;
 }

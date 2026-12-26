@@ -72,7 +72,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <TextBlock Text="外部音色 / OPNA リズム ROM（個別上書き）" FontWeight="SemiBold" Margin="0,6,0,6" />
+                        <TextBlock Text="外部音色 / ROM（個別上書き）" FontWeight="SemiBold" Margin="0,6,0,6" />
                         <TextBlock Text="OPNA リズム ROM (8,192 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
@@ -81,6 +81,16 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="OpnaRhythmBox" Grid.Column="0" Padding="6,3" />
                             <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpna_Click" />
+                        </Grid>
+
+                        <TextBlock Text="YMF278B (OPL4) 波形 ROM (2 MiB)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="Opl4RomBox" Grid.Column="0" Padding="6,3" />
+                            <Button Grid.Column="1" Content="参照..." Width="70" Margin="6,0,0,0" Click="BrowseOpl4_Click" />
                         </Grid>
 
                         <TextBlock Text="YM2413 一体バンク (144 B)" Margin="0,0,0,2" Foreground="{DynamicResource TextMutedBrush}" />

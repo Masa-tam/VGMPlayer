@@ -1319,10 +1319,17 @@ public sealed class VgmPlayerTests : IDisposable
     {
         private PcmRingBuffer? _buffer;
         public int LatencyMs { get; private set; } = 100;
+        public int StartCount { get; private set; }
+        public int StopCount { get; private set; }
+        public int PauseCount { get; private set; }
+        public int ResumeCount { get; private set; }
+        public bool IsRunning { get; private set; }
         public void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs)
         {
             _buffer = buffer;
             LatencyMs = latencyMs;
+            StartCount++;
+            IsRunning = true;
         }
         public void Drain(int frames)
         {
@@ -1331,10 +1338,27 @@ public sealed class VgmPlayerTests : IDisposable
             var scratch = new float[frames * 2];
             _buffer.Read(scratch, frames, _buffer.Generation);
         }
-        public void Stop() { _buffer = null; }
-        public void Pause() { }
-        public void Resume() { }
-        public void Dispose() { _buffer = null; }
+        public void Stop()
+        {
+            _buffer = null;
+            StopCount++;
+            IsRunning = false;
+        }
+        public void Pause()
+        {
+            PauseCount++;
+            IsRunning = false;
+        }
+        public void Resume()
+        {
+            ResumeCount++;
+            IsRunning = true;
+        }
+        public void Dispose()
+        {
+            _buffer = null;
+            IsRunning = false;
+        }
     }
 
     private static byte[] BuildTestLoopedVgm(byte loopBase, byte loopModifier)
@@ -1775,6 +1799,51 @@ public sealed class VgmPlayerTests : IDisposable
             Assert.True(chipOn.Voices[0].PeakDisplayLinear > 0.01f);
             engine.Stop();
         }
+    }
+
+    [Fact]
+    public void PlaybackEngine_PauseSeekResume_RestartsAudioOutputAndContinuesPlayback()
+    {
+        string psgPath = Path.Combine(_tempDir, "pause_seek_resume.vgm");
+        File.WriteAllBytes(psgPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var mockAudio = new NullAudioOutput();
+        using var engine = new PlaybackEngine(mockAudio);
+
+        engine.Play(new TrackPlaybackSettings { FilePath = psgPath });
+        Thread.Sleep(100);
+        Assert.Equal(PlaybackStatus.Playing, engine.GetSnapshot().Status);
+        Assert.True(mockAudio.IsRunning);
+        Assert.Equal(1, mockAudio.StartCount);
+
+        engine.Pause();
+        Thread.Sleep(80);
+        Assert.Equal(PlaybackStatus.Paused, engine.GetSnapshot().Status);
+        Assert.False(mockAudio.IsRunning);
+        Assert.Equal(1, mockAudio.PauseCount);
+
+        engine.SeekSeconds(0.2);
+        Thread.Sleep(100);
+        Assert.Equal(PlaybackStatus.Paused, engine.GetSnapshot().Status);
+        Assert.False(mockAudio.IsRunning);
+        Assert.True(mockAudio.StopCount >= 1);
+
+        engine.TogglePause();
+        Thread.Sleep(100);
+        Assert.Equal(PlaybackStatus.Playing, engine.GetSnapshot().Status);
+        Assert.True(mockAudio.IsRunning);
+        Assert.Equal(2, mockAudio.StartCount);
+
+        for (int i = 0; i < 8; i++)
+        {
+            mockAudio.Drain(2048);
+            Thread.Sleep(25);
+        }
+
+        var finalSnap = engine.GetSnapshot();
+        Assert.Equal(PlaybackStatus.Playing, finalSnap.Status);
+        Assert.True(finalSnap.PositionSeconds > 0.30, $"Expected position > 0.30s after draining, got {finalSnap.PositionSeconds:F3}s");
+        engine.Stop();
     }
 
     private static byte[] BuildTestDmgVgm()

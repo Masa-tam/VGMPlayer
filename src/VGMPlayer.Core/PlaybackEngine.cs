@@ -187,8 +187,7 @@ public sealed class PlaybackEngine : IDisposable
         {
             if (_status != PlaybackStatus.Paused || _player is null)
                 return;
-            _audioOutput.Resume();
-            _status = PlaybackStatus.Playing;
+            ResumeInternal();
             PublishSnapshot(force: true);
         });
     }
@@ -204,11 +203,26 @@ public sealed class PlaybackEngine : IDisposable
             }
             else if (_status == PlaybackStatus.Paused && _player is not null)
             {
-                _audioOutput.Resume();
-                _status = PlaybackStatus.Playing;
+                ResumeInternal();
             }
             PublishSnapshot(force: true);
         });
+    }
+
+    private void ResumeInternal()
+    {
+        if (!_audioActive)
+        {
+            if (!_ringBuffer.Ended && _ringBuffer.BufferedFrames == 0)
+                FillBufferInitial();
+            _audioOutput.Start(_ringBuffer, _sampleRate, _deviceId, _latencyMs);
+            _audioActive = true;
+        }
+        else
+        {
+            _audioOutput.Resume();
+        }
+        _status = PlaybackStatus.Playing;
     }
 
     public void Stop()

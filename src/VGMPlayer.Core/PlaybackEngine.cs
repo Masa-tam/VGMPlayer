@@ -34,6 +34,7 @@ public sealed class PlaybackEngine : IDisposable
     private VgmInfo? _currentInfo;
     private ResolvedPlaybackPlan? _currentPlan;
     private List<ChipTrackState> _tracks = [];
+    private readonly HashSet<VgmChipKey> _desiredPeakChips = [];
     private float[] _masterChunk = new float[RenderChunkFrames * 2];
     private PlaybackStatus _status = PlaybackStatus.Stopped;
     private bool _audioActive;
@@ -71,6 +72,33 @@ public sealed class PlaybackEngine : IDisposable
         public VgmSampleKey? CachedSampleKey { get; set; }
     }
 
+    private sealed class ChipVoicePeakState
+    {
+        public required uint VoiceId { get; init; }
+        public required string Name { get; init; }
+        public required VgmPeakPath Path { get; init; }
+        public required uint BusMask { get; init; }
+        public required VgmOutputRole[] ChannelRoles { get; init; }
+        public VgmPeakState LastState { get; set; } = VgmPeakState.Disabled;
+        public float LastRawPeak { get; set; }
+        public float DisplayPeak { get; set; }
+        public float LeftPeak { get; set; }
+        public float RightPeak { get; set; }
+        public bool HasStereo { get; set; }
+        public bool Clipped { get; set; }
+
+        public void Reset(VgmPeakState state = VgmPeakState.Disabled)
+        {
+            LastState = state;
+            LastRawPeak = 0f;
+            DisplayPeak = 0f;
+            LeftPeak = 0f;
+            RightPeak = 0f;
+            HasStereo = false;
+            Clipped = false;
+        }
+    }
+
     private sealed class ChipTrackState
     {
         public required VgmChipKey Key { get; init; }
@@ -100,6 +128,11 @@ public sealed class PlaybackEngine : IDisposable
         public float StreamActivity { get; set; }
         public bool CanVoiceSolo { get; set; }
         public List<ChipVoiceTrackState> Voices { get; set; } = [];
+        public bool SupportsPeaks { get; init; }
+        public bool PeaksEnabled { get; set; }
+        public bool IsPeakOnlyVoices { get; init; }
+        public List<ChipVoicePeakState> PeakSlots { get; init; } = [];
+        public Dictionary<uint, ChipVoicePeakState> PeakSlotsById { get; init; } = [];
     }
 
     public PlaybackEngine(IAudioOutput audioOutput, PcmPitchService? pcmPitchService = null)
@@ -210,6 +243,48 @@ public sealed class PlaybackEngine : IDisposable
         {
             _eqConfig = copy;
             _dsp.ConfigureEq(_eqConfig);
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetEnabledPeakChips(IEnumerable<VgmChipKey> keys)
+    {
+        var desired = new HashSet<VgmChipKey>(keys);
+        Enqueue(() =>
+        {
+            _desiredPeakChips.Clear();
+            foreach (var k in desired)
+                _desiredPeakChips.Add(k);
+
+            if (_player is not null)
+            {
+                foreach (var t in _tracks)
+                {
+                    if (!t.SupportsPeaks)
+                        continue;
+
+                    bool want = _desiredPeakChips.Contains(t.Key);
+                    if (want == t.PeaksEnabled)
+                        continue;
+
+                    if (_player.TrySetPeaksEnabled(t.Key, want))
+                    {
+                        t.PeaksEnabled = want;
+                        if (!want)
+                        {
+                            foreach (var slot in t.PeakSlots)
+                                slot.Reset(VgmPeakState.Disabled);
+                        }
+                        else
+                        {
+                            _player.TryClearPeaks(t.Key);
+                            foreach (var slot in t.PeakSlots)
+                                slot.Reset(VgmPeakState.Empty);
+                        }
+                    }
+                }
+            }
+
             PublishSnapshot(force: true);
         });
     }
@@ -603,6 +678,32 @@ public sealed class PlaybackEngine : IDisposable
                     player.SetTrackControl(t.Key, VgmControlField.Solo, initSolo ? 1.0 : 0.0);
                 }
 
+                var peakInfos = player.GetPeakInfos(t.Key);
+                var peakSlots = peakInfos.Select(pi => new ChipVoicePeakState
+                {
+                    VoiceId = pi.VoiceId,
+                    Name = pi.Name,
+                    Path = pi.Path,
+                    BusMask = pi.BusMask,
+                    ChannelRoles = pi.ChannelRoles,
+                }).ToList();
+                var peakSlotsById = new Dictionary<uint, ChipVoicePeakState>(peakSlots.Count);
+                foreach (var ps in peakSlots)
+                    peakSlotsById[ps.VoiceId] = ps;
+
+                bool supportsPeaks = peakSlots.Count > 0;
+                bool isPeakOnlyVoices = voiceStates.Count == 0 && supportsPeaks;
+                bool enableNow = supportsPeaks && _desiredPeakChips.Contains(t.Key);
+                if (enableNow && player.TrySetPeaksEnabled(t.Key, true))
+                {
+                    foreach (var ps in peakSlots)
+                        ps.LastState = VgmPeakState.Empty;
+                }
+                else
+                {
+                    enableNow = false;
+                }
+
                 return new ChipTrackState
                 {
                     Key = t.Key,
@@ -620,6 +721,11 @@ public sealed class PlaybackEngine : IDisposable
                     TapBuffer = new float[RenderChunkFrames * 2],
                     Voices = voiceStates,
                     CanVoiceSolo = voiceStates.Count > 0 && voiceStates.All(v => v.Capabilities.HasFlag(VgmVoiceCaps.Mute)),
+                    SupportsPeaks = supportsPeaks,
+                    PeaksEnabled = enableNow,
+                    IsPeakOnlyVoices = isPeakOnlyVoices,
+                    PeakSlots = peakSlots,
+                    PeakSlotsById = peakSlotsById,
                 };
             }).ToList();
 
@@ -801,6 +907,9 @@ public sealed class PlaybackEngine : IDisposable
             {
                 tr.RegisterActivity = 0f;
                 tr.StreamActivity = 0f;
+                var resetState = tr.PeaksEnabled ? VgmPeakState.Empty : VgmPeakState.Disabled;
+                foreach (var slot in tr.PeakSlots)
+                    slot.Reset(resetState);
             }
             return;
         }
@@ -925,6 +1034,50 @@ public sealed class PlaybackEngine : IDisposable
                 waveR[i] = t.WaveR[idx];
             }
 
+            if (t.SupportsPeaks && t.PeaksEnabled && _player is not null)
+            {
+                bool anyValid = false;
+                foreach (var slot in t.PeakSlots)
+                {
+                    if (!_player.TryReadVoicePeak(t.Key, slot.VoiceId, slot.ChannelRoles, out var p))
+                        continue;
+
+                    if (p.State == VgmPeakState.Valid)
+                    {
+                        anyValid = true;
+                        slot.LastState = VgmPeakState.Valid;
+                        slot.LastRawPeak = p.MaxPeak;
+                        slot.LeftPeak = p.LeftPeak;
+                        slot.RightPeak = p.RightPeak;
+                        slot.HasStereo = p.HasStereo;
+                        slot.Clipped = p.MaxPeak > 1.0f;
+                        slot.DisplayPeak = p.MaxPeak >= slot.DisplayPeak
+                            ? p.MaxPeak
+                            : MathF.Max(p.MaxPeak, slot.DisplayPeak * 0.80f);
+                        if (slot.DisplayPeak < 0.0005f)
+                            slot.DisplayPeak = 0f;
+                    }
+                    else if (p.State == VgmPeakState.Empty)
+                    {
+                        if (_status == PlaybackStatus.Playing)
+                        {
+                            slot.DisplayPeak *= 0.88f;
+                            if (slot.DisplayPeak < 0.0005f)
+                                slot.DisplayPeak = 0f;
+                        }
+                        if (slot.LastState != VgmPeakState.Valid)
+                            slot.LastState = VgmPeakState.Empty;
+                    }
+                    else
+                    {
+                        slot.Reset(p.State);
+                    }
+                }
+
+                if (anyValid && _status == PlaybackStatus.Playing)
+                    _player.TryClearPeaks(t.Key);
+            }
+
             List<ChipVoiceView>? voiceViews = null;
             if (t.Voices.Count > 0)
             {
@@ -1046,6 +1199,7 @@ public sealed class PlaybackEngine : IDisposable
                         }
                     }
 
+                    t.PeakSlotsById.TryGetValue(v.Id, out var ps);
                     voiceViews.Add(new ChipVoiceView(
                         v.Id,
                         v.Name,
@@ -1082,7 +1236,54 @@ public sealed class PlaybackEngine : IDisposable
                         isPcmManualPitch,
                         pcmPeriodicity,
                         vs.SamplePosition,
-                        vf.HasFlag(VgmVoiceValidFields.Position)));
+                        vf.HasFlag(VgmVoiceValidFields.Position),
+                        IsPeakOnly: false,
+                        SupportsPeak: ps is not null,
+                        PeakPath: ps?.Path ?? VgmPeakPath.Direct,
+                        PeakState: ps?.LastState ?? VgmPeakState.Disabled,
+                        PeakLinear: ps?.LastRawPeak ?? 0f,
+                        PeakDisplayLinear: ps?.DisplayPeak ?? 0f,
+                        PeakLeftLinear: ps?.LeftPeak ?? 0f,
+                        PeakRightLinear: ps?.RightPeak ?? 0f,
+                        PeakHasStereo: ps?.HasStereo ?? false,
+                        PeakClipped: ps?.Clipped ?? false));
+                }
+            }
+            else if (t.IsPeakOnlyVoices)
+            {
+                voiceViews = new List<ChipVoiceView>(t.PeakSlots.Count);
+                foreach (var slot in t.PeakSlots)
+                {
+                    voiceViews.Add(new ChipVoiceView(
+                        slot.VoiceId,
+                        slot.Name,
+                        VgmVoiceKind.Tone,
+                        CanMute: false,
+                        CanState: false,
+                        Mute: false,
+                        Solo: false,
+                        HasActive: false,
+                        Active: false,
+                        HasKeyOn: false,
+                        KeyOn: false,
+                        HasFrequency: false,
+                        FrequencyHz: 0.0,
+                        HasLevel: false,
+                        Level: 0,
+                        HasInstrument: false,
+                        Instrument: 0,
+                        HasPan: false,
+                        PanMask: 0,
+                        IsPeakOnly: true,
+                        SupportsPeak: true,
+                        PeakPath: slot.Path,
+                        PeakState: slot.LastState,
+                        PeakLinear: slot.LastRawPeak,
+                        PeakDisplayLinear: slot.DisplayPeak,
+                        PeakLeftLinear: slot.LeftPeak,
+                        PeakRightLinear: slot.RightPeak,
+                        PeakHasStereo: slot.HasStereo,
+                        PeakClipped: slot.Clipped));
                 }
             }
 
@@ -1112,7 +1313,10 @@ public sealed class PlaybackEngine : IDisposable
                 t.StreamActivity,
                 t.Voices.Count > 0,
                 t.CanVoiceSolo,
-                voiceViews);
+                voiceViews,
+                t.SupportsPeaks,
+                t.PeaksEnabled,
+                t.IsPeakOnlyVoices);
         }).ToList();
 
         string title = _currentInfo is not null

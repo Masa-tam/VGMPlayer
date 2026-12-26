@@ -136,6 +136,40 @@ public enum VgmVoiceValidFields : uint
     Level = 64,
 }
 
+public enum VgmOutputRole : uint
+{
+    Unused = 0,
+    Mono = 1,
+    Left = 2,
+    Right = 3,
+    Fm = 4,
+    Ssg = 5,
+    AdpcmA = 6,
+    AdpcmB = 7,
+    Aux = 8,
+}
+
+public enum VgmPeakPath : uint
+{
+    Direct = 0,
+    DryOnly = 1,
+}
+
+public enum VgmPeakState : uint
+{
+    Disabled = 0,
+    Empty = 1,
+    Valid = 2,
+    Unavailable = 3,
+}
+
+[Flags]
+public enum VgmPeakFlags : uint
+{
+    None = 0,
+    SkippedFirst = 1,
+}
+
 public enum VgmChipId : uint
 {
     Sn76489 = 0x00,
@@ -191,9 +225,12 @@ public enum VgmChipId : uint
 public static class VgmConstants
 {
     public const uint PlayerMajor = 1;
-    public const uint PlayerMinor = 2;
+    public const uint PlayerMinor = 3;
     public const uint PcmApiMajor = 1;
     public const uint PcmApiMinor = 0;
+    public const uint PeakApiMajor = 1;
+    public const uint PeakApiMinor = 0;
+    public const int MaxChannels = 16;
     public const uint AllInstances = uint.MaxValue;
     public const uint MaxChipId = (uint)VgmChipId.Ics2115;
 }

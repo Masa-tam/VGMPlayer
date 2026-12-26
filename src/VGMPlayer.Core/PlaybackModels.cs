@@ -353,7 +353,17 @@ public sealed record ChipVoiceView(
     bool IsPcmManualPitch = false,
     double? PcmPeriodicity = null,
     ulong SamplePosition = 0,
-    bool HasSamplePosition = false);
+    bool HasSamplePosition = false,
+    bool IsPeakOnly = false,
+    bool SupportsPeak = false,
+    VgmPeakPath PeakPath = VgmPeakPath.Direct,
+    VgmPeakState PeakState = VgmPeakState.Disabled,
+    float PeakLinear = 0f,
+    float PeakDisplayLinear = 0f,
+    float PeakLeftLinear = 0f,
+    float PeakRightLinear = 0f,
+    bool PeakHasStereo = false,
+    bool PeakClipped = false);
 
 public sealed record ChipTrackView(
     VgmChipKey Key,
@@ -381,7 +391,10 @@ public sealed record ChipTrackView(
     float StreamActivity = 0f,
     bool SupportsVoices = false,
     bool CanVoiceSolo = false,
-    IReadOnlyList<ChipVoiceView>? Voices = null);
+    IReadOnlyList<ChipVoiceView>? Voices = null,
+    bool SupportsPeaks = false,
+    bool PeaksEnabled = false,
+    bool IsPeakOnlyVoices = false);
 
 public sealed record VisualizerSnapshot(
     PlaybackStatus Status,

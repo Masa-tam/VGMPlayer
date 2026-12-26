@@ -327,6 +327,43 @@ public unsafe struct VgmPlayerPcmApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPeakInfoV1
+{
+    public uint StructSize;
+    public uint VoiceId;
+    public uint Path;
+    public uint BusMask;
+    public fixed uint ChannelRoles[16];
+    public IntPtr Name;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmVoicePeakV1
+{
+    public uint StructSize;
+    public uint State;
+    public uint Flags;
+    public uint ValidMask;
+    public ulong Begin;
+    public ulong End;
+    public fixed float Peak[16];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerPeakApiV1
+{
+    public uint StructSize;
+    public uint Major;
+    public uint Minor;
+    public uint Reserved;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, uint*, int> Count;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, uint, VgmPeakInfoV1*, int> Info;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, uint, int> Enable;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, uint, VgmVoicePeakV1*, int> Read;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerKeyRaw, int> Clear;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct VgmPlayerApiV1
 {
     public uint StructSize;
@@ -364,4 +401,5 @@ public unsafe struct VgmPlayerApiV1
     public delegate* unmanaged[Cdecl]<IntPtr, ulong, VgmPlayerVolume*, int> Volume;
     public delegate* unmanaged[Cdecl]<IntPtr, VgmVoiceStateV1*, double, VgmPlayerPitch*, int> Pitch;
     public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPcmApiV1*> Pcm;
+    public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPeakApiV1*> Peaks;
 }

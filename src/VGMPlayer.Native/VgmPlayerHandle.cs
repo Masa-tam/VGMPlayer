@@ -561,6 +561,133 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         Check((VgmStatus)_lib.Api->VoiceControl(_handle, rawKey, voiceId, (uint)field, enabled ? 1u : 0u), "voice_control");
     }
 
+    public bool TryGetPeakCount(VgmChipKey key, out uint count)
+    {
+        ThrowIfDisposed();
+        uint c = 0;
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var status = (VgmStatus)_lib.PeakApi->Count(_handle, rawKey, &c);
+        if (status != VgmStatus.Ok)
+        {
+            count = 0;
+            return false;
+        }
+        count = c;
+        return true;
+    }
+
+    public IReadOnlyList<VgmPeakInfo> GetPeakInfos(VgmChipKey key)
+    {
+        ThrowIfDisposed();
+        if (!TryGetPeakCount(key, out uint count) || count == 0)
+            return [];
+
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var list = new List<VgmPeakInfo>((int)Math.Min(count, 128));
+        for (uint i = 0; i < count; i++)
+        {
+            var raw = new VgmPeakInfoV1 { StructSize = (uint)sizeof(VgmPeakInfoV1) };
+            if ((VgmStatus)_lib.PeakApi->Info(_handle, rawKey, i, &raw) != VgmStatus.Ok)
+                continue;
+
+            var roles = new VgmOutputRole[VgmConstants.MaxChannels];
+            for (int ch = 0; ch < VgmConstants.MaxChannels; ch++)
+                roles[ch] = (VgmOutputRole)raw.ChannelRoles[ch];
+
+            string name = Marshal.PtrToStringUTF8(raw.Name) ?? $"Channel {raw.VoiceId + 1}";
+            list.Add(new VgmPeakInfo(raw.VoiceId, (VgmPeakPath)raw.Path, raw.BusMask, roles, name));
+        }
+        return list;
+    }
+
+    public bool TrySetPeaksEnabled(VgmChipKey key, bool enabled)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        return (VgmStatus)_lib.PeakApi->Enable(_handle, rawKey, enabled ? 1u : 0u) == VgmStatus.Ok;
+    }
+
+    public bool TryReadVoicePeak(VgmChipKey key, uint voiceId, ReadOnlySpan<VgmOutputRole> channelRoles, out VgmVoicePeakSummary summary)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        var raw = new VgmVoicePeakV1 { StructSize = (uint)sizeof(VgmVoicePeakV1) };
+        var status = (VgmStatus)_lib.PeakApi->Read(_handle, rawKey, voiceId, &raw);
+        if (status != VgmStatus.Ok)
+        {
+            summary = default;
+            return false;
+        }
+
+        float maxPeak = 0f;
+        float leftPeak = 0f;
+        float rightPeak = 0f;
+        bool hasLeft = false;
+        bool hasRight = false;
+
+        if ((VgmPeakState)raw.State == VgmPeakState.Valid && raw.ValidMask != 0)
+        {
+            for (int ch = 0; ch < VgmConstants.MaxChannels; ch++)
+            {
+                if ((raw.ValidMask & (1u << ch)) == 0)
+                    continue;
+                float val = raw.Peak[ch];
+                if (!float.IsFinite(val) || val < 0f)
+                    continue;
+
+                if (val > maxPeak)
+                    maxPeak = val;
+
+                var role = ch < channelRoles.Length ? channelRoles[ch] : VgmOutputRole.Unused;
+                if (role == VgmOutputRole.Left)
+                {
+                    hasLeft = true;
+                    if (val > leftPeak)
+                        leftPeak = val;
+                }
+                else if (role == VgmOutputRole.Right)
+                {
+                    hasRight = true;
+                    if (val > rightPeak)
+                        rightPeak = val;
+                }
+                else if (role == VgmOutputRole.Mono)
+                {
+                    if (val > leftPeak)
+                        leftPeak = val;
+                    if (val > rightPeak)
+                        rightPeak = val;
+                }
+            }
+        }
+
+        bool hasStereo = hasLeft && hasRight;
+        if (!hasStereo)
+        {
+            leftPeak = maxPeak;
+            rightPeak = maxPeak;
+        }
+
+        summary = new VgmVoicePeakSummary(
+            (VgmPeakState)raw.State,
+            (VgmPeakFlags)raw.Flags,
+            raw.ValidMask,
+            raw.Begin,
+            raw.End,
+            maxPeak,
+            leftPeak,
+            rightPeak,
+            hasStereo);
+        return true;
+    }
+
+    public bool TryClearPeaks(VgmChipKey key)
+    {
+        ThrowIfDisposed();
+        var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
+        return (VgmStatus)_lib.PeakApi->Clear(_handle, rawKey) == VgmStatus.Ok;
+    }
+
     public void SetObserver(Action<VgmObservedEvent>? callback)
     {
         ThrowIfDisposed();

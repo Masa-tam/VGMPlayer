@@ -78,12 +78,14 @@ public partial class MainWindow : Window
         public required ToggleButton SoloBtn { get; init; }
         public ChipVoiceView? LatestVoice { get; set; }
         public ChipVoiceView? LastPcmVoice { get; set; }
+        public bool LastClipped { get; set; }
     }
 
     private sealed class ChipRowUi
     {
         public required ChipScopeMeterControl ScopeMeter { get; init; }
         public ChipKeyboardControl? Keyboard { get; init; }
+        public Expander? VoiceExpander { get; init; }
         public required Border RegLed { get; init; }
         public required Border DacLed { get; init; }
         public required Slider GainSlider { get; init; }
@@ -470,7 +472,7 @@ public partial class MainWindow : Window
         UpdateChipBalanceStatusUi(snap.CurrentFilePath);
 
         string sig = string.Join("|", snap.Chips.Select(c =>
-            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{c.Voices?.Count ?? 0}:{(c.Voices?.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm) == true ? 1 : 0)}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
+            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{(c.SupportsVoices ? 1 : 0)}:{(c.SupportsPeaks ? 1 : 0)}:{(c.IsPeakOnlyVoices ? 1 : 0)}:{c.Voices?.Count ?? 0}:{(c.Voices?.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm) == true ? 1 : 0)}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
         if (sig != _chipMixerSignature)
         {
             _chipMixerSignature = sig;
@@ -480,6 +482,7 @@ public partial class MainWindow : Window
 
             if (snap.Chips.Count == 0)
             {
+                SyncPeakObservationToEngine();
                 ChipMixerPanel.Children.Add(new TextBlock
                 {
                     Text = "再生中のチップはありません。",
@@ -610,17 +613,32 @@ public partial class MainWindow : Window
                     GainText = gainText,
                 };
 
-                if (chip.SupportsVoices && chip.Voices is not null && chip.Voices.Count > 0)
+                Expander? voiceExpander = null;
+                if ((chip.SupportsVoices || chip.SupportsPeaks) && chip.Voices is not null && chip.Voices.Count > 0)
                 {
-                    bool showMuteSolo = chip.Voices.Any(v => v.CanMute) || chip.CanVoiceSolo;
+                    bool showMuteSolo = !chip.IsPeakOnlyVoices && (chip.Voices.Any(v => v.CanMute) || chip.CanVoiceSolo);
+                    string expanderHeader;
+                    if (chip.IsPeakOnlyVoices)
+                    {
+                        bool hasDry = chip.Voices.Any(v => v.PeakPath == VgmPeakPath.DryOnly);
+                        expanderHeader = $"チャンネル / Peak ({chip.Voices.Count}){(hasDry ? " [ピーク・DRY]" : " [ピーク]")}";
+                    }
+                    else
+                    {
+                        expanderHeader = $"チャンネル / Voice ({chip.Voices.Count}){(showMuteSolo ? "" : " [読取専用]")}";
+                    }
+
                     var expander = new Expander
                     {
-                        Header = $"チャンネル / Voice ({chip.Voices.Count}){(showMuteSolo ? "" : " [読取専用]")}",
+                        Header = expanderHeader,
                         FontSize = 10.5,
                         Margin = new Thickness(0, 5, 0, 0),
                         Foreground = (Brush)FindResource("TextMutedBrush"),
                         IsExpanded = false,
                     };
+                    expander.Expanded += (_, _) => SyncPeakObservationToEngine();
+                    expander.Collapsed += (_, _) => SyncPeakObservationToEngine();
+                    voiceExpander = expander;
                     var voiceList = new StackPanel { Margin = new Thickness(2, 4, 2, 0) };
 
                     string chipDisplay = $"{chip.DisplayName} #{chip.Key.Instance}";
@@ -687,6 +705,7 @@ public partial class MainWindow : Window
                             Height = 7,
                             Margin = new Thickness(4, 0, 4, 0),
                             VerticalAlignment = VerticalAlignment.Center,
+                            Foreground = (Brush)FindResource("AccentBrush"),
                         };
                         Grid.SetColumn(levelBar, 4);
 
@@ -779,10 +798,26 @@ public partial class MainWindow : Window
                     stack.Children.Add(expander);
                 }
 
+                var chipRowWithExpander = new ChipRowUi
+                {
+                    ScopeMeter = rowUi.ScopeMeter,
+                    Keyboard = rowUi.Keyboard,
+                    VoiceExpander = voiceExpander,
+                    RegLed = rowUi.RegLed,
+                    DacLed = rowUi.DacLed,
+                    GainSlider = rowUi.GainSlider,
+                    MuteBtn = rowUi.MuteBtn,
+                    SoloBtn = rowUi.SoloBtn,
+                    GainText = rowUi.GainText,
+                };
+                foreach (var kv in rowUi.Voices)
+                    chipRowWithExpander.Voices[kv.Key] = kv.Value;
+
                 card.Child = stack;
                 ChipMixerPanel.Children.Add(card);
-                _chipRows[key] = rowUi;
+                _chipRows[key] = chipRowWithExpander;
             }
+            SyncPeakObservationToEngine();
         }
         else if (!string.Equals(_chipMixerTrackPath, snap.CurrentFilePath, StringComparison.OrdinalIgnoreCase))
         {
@@ -835,6 +870,43 @@ public partial class MainWindow : Window
                             continue;
 
                         vr.LatestVoice = v;
+                        if (v.IsPeakOnly)
+                        {
+                            bool litPeak = v.PeakDisplayLinear > 0.002f;
+                            vr.Led.Background = litPeak
+                                ? new SolidColorBrush(v.PeakClipped
+                                    ? Color.FromRgb(0xF8, 0x71, 0x71)
+                                    : Color.FromRgb(0x34, 0xD3, 0x99))
+                                : new SolidColorBrush(_isDark ? Color.FromRgb(0x3F, 0x47, 0x56) : Color.FromRgb(0xCB, 0xD5, 0xE1));
+
+                            string peakTooltip = FormatPeakTooltip(v);
+                            vr.FreqText.Text = FormatPeakDb(v.PeakDisplayLinear);
+                            vr.FreqText.ToolTip = peakTooltip;
+
+                            if (v.PeakHasStereo && litPeak)
+                            {
+                                bool lOn = v.PeakLeftLinear > 0.002f;
+                                bool rOn = v.PeakRightLinear > 0.002f;
+                                vr.PanText.Text = lOn && rOn ? "LR" : (lOn ? "L" : (rOn ? "R" : string.Empty));
+                            }
+                            else
+                            {
+                                vr.PanText.Text = string.Empty;
+                            }
+
+                            vr.LevelBar.Value = PeakLinearToBarValue(v.PeakDisplayLinear);
+                            vr.LevelBar.ToolTip = peakTooltip;
+                            if (vr.LastClipped != v.PeakClipped)
+                            {
+                                vr.LastClipped = v.PeakClipped;
+                                vr.LevelBar.Foreground = (Brush)FindResource(v.PeakClipped ? "DangerBrush" : "AccentBrush");
+                            }
+
+                            if (vr.PcmEditBtn.Visibility != Visibility.Hidden)
+                                vr.PcmEditBtn.Visibility = Visibility.Hidden;
+                            continue;
+                        }
+
                         bool lit = (v.HasKeyOn && v.KeyOn) || (v.HasActive && v.Active);
                         if (activeNotes is not null && lit && v.HasNote)
                         {
@@ -877,7 +949,26 @@ public partial class MainWindow : Window
                         }
 
                         vr.PanText.Text = v.HasPan ? FormatPanMask(v.PanMask) : string.Empty;
-                        vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
+                        if (chip.PeaksEnabled && v.SupportsPeak && v.PeakState != VgmPeakState.Unavailable)
+                        {
+                            vr.LevelBar.Value = PeakLinearToBarValue(v.PeakDisplayLinear);
+                            vr.LevelBar.ToolTip = FormatPeakTooltip(v);
+                            if (vr.LastClipped != v.PeakClipped)
+                            {
+                                vr.LastClipped = v.PeakClipped;
+                                vr.LevelBar.Foreground = (Brush)FindResource(v.PeakClipped ? "DangerBrush" : "AccentBrush");
+                            }
+                        }
+                        else
+                        {
+                            vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
+                            vr.LevelBar.ToolTip = v.HasLevel ? $"音量レジスタ値: {v.Level}" : null;
+                            if (vr.LastClipped)
+                            {
+                                vr.LastClipped = false;
+                                vr.LevelBar.Foreground = (Brush)FindResource("AccentBrush");
+                            }
+                        }
                         if (v.IsPcmVoice && v.PcmCacheKey is not null && v.PcmSampleKey is not null)
                         {
                             if (v.PcmSpeed > 0.0 || vr.LastPcmVoice is null ||
@@ -919,6 +1010,64 @@ public partial class MainWindow : Window
         {
             _suppressChipMixerEvents = false;
         }
+    }
+
+    private void RightPaneTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, RightPaneTabs))
+            return;
+        SyncPeakObservationToEngine();
+    }
+
+    private void SyncPeakObservationToEngine()
+    {
+        if (_engine is null)
+            return;
+
+        if (ReferenceEquals(RightPaneTabs?.SelectedItem, ChipMixerTab))
+        {
+            var enabled = new List<VgmChipKey>();
+            foreach (var (key, row) in _chipRows)
+            {
+                if (row.VoiceExpander is { IsExpanded: true })
+                    enabled.Add(key);
+            }
+            _engine.SetEnabledPeakChips(enabled);
+        }
+        else
+        {
+            _engine.SetEnabledPeakChips([]);
+        }
+    }
+
+    private static double PeakLinearToBarValue(float linear)
+    {
+        if (!float.IsFinite(linear) || linear <= 0.0001f)
+            return 0.0;
+        double db = 20.0 * Math.Log10(linear);
+        return Math.Clamp((db + 60.0) / 60.0, 0.0, 1.0);
+    }
+
+    private static string FormatPeakDb(float linear)
+    {
+        if (!float.IsFinite(linear) || linear <= 0.0001f)
+            return "-∞ dB";
+        double db = 20.0 * Math.Log10(linear);
+        return db > 0.05 ? $"+{db:0.0} dB" : $"{db:0.0} dB";
+    }
+
+    private static string FormatPeakTooltip(ChipVoiceView v)
+    {
+        string pathNote = v.PeakPath == VgmPeakPath.DryOnly ? " [DRY（エフェクト前）]" : string.Empty;
+        string stateNote = v.PeakState switch
+        {
+            VgmPeakState.Disabled => "ピーク観測: 無効",
+            VgmPeakState.Unavailable => "ピーク観測: 非対応（分離不能）",
+            _ => v.PeakHasStereo
+                ? $"実測ピーク: L {FormatPeakDb(v.PeakLeftLinear)} / R {FormatPeakDb(v.PeakRightLinear)}{pathNote}"
+                : $"実測ピーク: {FormatPeakDb(v.PeakDisplayLinear)}{pathNote}",
+        };
+        return v.PeakClipped ? $"{stateNote}\n※ 0 dBFS 超え" : stateNote;
     }
 
     private Border CreateActivityBadge(string text) => new()

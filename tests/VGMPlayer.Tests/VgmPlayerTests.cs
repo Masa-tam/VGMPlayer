@@ -36,7 +36,10 @@ public sealed class VgmPlayerTests : IDisposable
     {
         var lib = VgmPlayLibrary.Load();
         Assert.NotEqual(IntPtr.Zero, lib.Handle);
-        Assert.Equal(272, sizeof(VgmPlayerApiV1));
+        Assert.Equal(280, sizeof(VgmPlayerApiV1));
+        Assert.Equal(88, sizeof(VgmPeakInfoV1));
+        Assert.Equal(96, sizeof(VgmVoicePeakV1));
+        Assert.Equal(56, sizeof(VgmPlayerPeakApiV1));
         Assert.Equal(72, sizeof(VgmPlayerLimits));
         Assert.Equal(144, sizeof(VgmPlayerOptions));
         Assert.Equal(128, sizeof(VgmPlayerInfo));
@@ -576,11 +579,20 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.NotNull(opna);
         Assert.NotNull(psg);
         Assert.Equal("ymfm.opn", opn!.Id);
-        Assert.Equal("1.1.0", opn.Version);
+        Assert.Equal("1.2.0", opn.Version);
         Assert.Equal("ymfm.opna", opna!.Id);
-        Assert.Equal("1.1.0", opna.Version);
+        Assert.Equal("1.2.0", opna.Version);
         Assert.Equal("emu76489", psg!.Id);
-        Assert.Equal("1.0.0", psg.Version);
+        Assert.Equal("1.2.0", psg.Version);
+
+        var nes = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.NesApu, 0, 0, null);
+        var pwm = VgmStandardCoreCatalog.ResolveEffectiveCore((uint)VgmChipId.Pwm, 0, 0, null);
+        Assert.NotNull(nes);
+        Assert.NotNull(pwm);
+        Assert.Equal("tetorica.nes", nes!.Id);
+        Assert.Equal("1.0.1", nes.Version);
+        Assert.Equal("tetorica.pwm", pwm!.Id);
+        Assert.Equal("1.0.0", pwm.Version);
 
         var baseSettings = new TrackPlaybackSettings
         {
@@ -1305,12 +1317,24 @@ public sealed class VgmPlayerTests : IDisposable
 
     private sealed class NullAudioOutput : IAudioOutput
     {
+        private PcmRingBuffer? _buffer;
         public int LatencyMs { get; private set; } = 100;
-        public void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs) => LatencyMs = latencyMs;
-        public void Stop() { }
+        public void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs)
+        {
+            _buffer = buffer;
+            LatencyMs = latencyMs;
+        }
+        public void Drain(int frames)
+        {
+            if (_buffer is null || frames <= 0)
+                return;
+            var scratch = new float[frames * 2];
+            _buffer.Read(scratch, frames, _buffer.Generation);
+        }
+        public void Stop() { _buffer = null; }
         public void Pause() { }
         public void Resume() { }
-        public void Dispose() { }
+        public void Dispose() { _buffer = null; }
     }
 
     private static byte[] BuildTestLoopedVgm(byte loopBase, byte loopModifier)
@@ -1613,5 +1637,192 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal(5, finalSnap.TotalCount);
         Assert.Equal(5, finalSnap.CompletedCount);
         Assert.Equal(0, finalSnap.PendingCount);
+    }
+
+    [Fact]
+    public void NativeLibrary_110Rc2_VoicePeakApi_ReportsValidPeaksAndRespectsEnableToggle()
+    {
+        // SN76489: supports 4 Voice Peak channels
+        byte[] psgData = BuildTestLoopedVgm(loopBase: 0, loopModifier: 0);
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(psgData, VgmParseMode.Compat);
+            var (limits, opts) = VgmPlayerHandle.GetDefaults();
+            _ = limits;
+            player.Open(opts);
+
+            var track = player.GetTracks()[0];
+            Assert.True(player.TryGetPeakCount(track.Key, out uint peakCount));
+            Assert.Equal(4u, peakCount);
+
+            var infos = player.GetPeakInfos(track.Key);
+            Assert.Equal(4, infos.Count);
+
+            // Disabled by default
+            Assert.True(player.TryReadVoicePeak(track.Key, infos[0].VoiceId, infos[0].ChannelRoles, out var disabledSnap));
+            Assert.Equal(VgmPeakState.Disabled, disabledSnap.State);
+
+            // Enable and pull samples
+            Assert.True(player.TrySetPeaksEnabled(track.Key, true));
+            float[] stereo = new float[2048 * 2];
+            ulong pulled = player.Pull(stereo, 2048);
+            Assert.True(pulled > 0);
+
+            Assert.True(player.TryReadVoicePeak(track.Key, infos[0].VoiceId, infos[0].ChannelRoles, out var ch0));
+            Assert.Equal(VgmPeakState.Valid, ch0.State);
+            Assert.True(ch0.MaxPeak > 0.01f, $"Expected active tone peak > 0.01, got {ch0.MaxPeak}");
+
+            Assert.True(player.TryReadVoicePeak(track.Key, infos[1].VoiceId, infos[1].ChannelRoles, out var ch1));
+            Assert.Equal(VgmPeakState.Valid, ch1.State);
+            Assert.True(ch1.MaxPeak < 0.001f, $"Expected silent ch1 peak < 0.001, got {ch1.MaxPeak}");
+
+            // Clear resets interval to Empty
+            Assert.True(player.TryClearPeaks(track.Key));
+            Assert.True(player.TryReadVoicePeak(track.Key, infos[0].VoiceId, infos[0].ChannelRoles, out var afterClear));
+            Assert.Equal(VgmPeakState.Empty, afterClear.State);
+
+            // Disable returns to Disabled
+            Assert.True(player.TrySetPeaksEnabled(track.Key, false));
+            Assert.True(player.TryReadVoicePeak(track.Key, infos[0].VoiceId, infos[0].ChannelRoles, out var afterDisable));
+            Assert.Equal(VgmPeakState.Disabled, afterDisable.State);
+        }
+
+        // NES APU: unsupported for Voice Peak
+        byte[] nesData = BuildTestNesVgm();
+        using (var player = new VgmPlayerHandle())
+        {
+            player.AddStandard();
+            player.Probe(nesData, VgmParseMode.Compat);
+            var (_, opts) = VgmPlayerHandle.GetDefaults();
+            player.Open(opts);
+
+            var track = player.GetTracks()[0];
+            Assert.False(player.TryGetPeakCount(track.Key, out uint count));
+            Assert.Equal(0u, count);
+            Assert.Empty(player.GetPeakInfos(track.Key));
+        }
+    }
+
+    [Fact]
+    public void PlaybackEngine_110Rc2_LazyVoicePeaks_AndPeakOnlyCore()
+    {
+        // SN76489: lazy Voice Peak enable/disable
+        string psgPath = Path.Combine(_tempDir, "lazy_peak_psg.vgm");
+        File.WriteAllBytes(psgPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+        using (var mockAudio = new NullAudioOutput())
+        using (var engine = new PlaybackEngine(mockAudio))
+        {
+            engine.Play(new TrackPlaybackSettings { FilePath = psgPath });
+            Thread.Sleep(120);
+            var snapOff = engine.GetSnapshot();
+            Assert.Single(snapOff.Chips);
+            var chipOff = snapOff.Chips[0];
+            Assert.True(chipOff.SupportsPeaks);
+            Assert.False(chipOff.PeaksEnabled);
+            Assert.Equal(VgmPeakState.Disabled, chipOff.Voices![0].PeakState);
+
+            engine.SetEnabledPeakChips([chipOff.Key]);
+            for (int i = 0; i < 6; i++)
+            {
+                mockAudio.Drain(1024);
+                Thread.Sleep(25);
+            }
+            var snapOn = engine.GetSnapshot();
+            var chipOn = snapOn.Chips[0];
+            Assert.True(chipOn.PeaksEnabled);
+            Assert.Equal(VgmPeakState.Valid, chipOn.Voices![0].PeakState);
+            Assert.True(chipOn.Voices[0].PeakDisplayLinear > 0.01f);
+
+            engine.SetEnabledPeakChips([]);
+            Thread.Sleep(80);
+            var snapDisabled = engine.GetSnapshot();
+            var chipDisabled = snapDisabled.Chips[0];
+            Assert.False(chipDisabled.PeaksEnabled);
+            Assert.Equal(0f, chipDisabled.Voices![0].PeakDisplayLinear);
+            engine.Stop();
+        }
+
+        // Game Boy DMG: Peak-only core (no regular Voices, 4 Peak slots)
+        string dmgPath = Path.Combine(_tempDir, "peak_only_dmg.vgm");
+        File.WriteAllBytes(dmgPath, BuildTestDmgVgm());
+        using (var mockAudio = new NullAudioOutput())
+        using (var engine = new PlaybackEngine(mockAudio))
+        {
+            engine.Play(new TrackPlaybackSettings { FilePath = dmgPath });
+            Thread.Sleep(120);
+            var snapOff = engine.GetSnapshot();
+            Assert.Single(snapOff.Chips);
+            var chipOff = snapOff.Chips[0];
+            Assert.False(chipOff.SupportsVoices);
+            Assert.True(chipOff.SupportsPeaks);
+            Assert.True(chipOff.IsPeakOnlyVoices);
+            Assert.False(chipOff.PeaksEnabled);
+            Assert.NotNull(chipOff.Voices);
+            Assert.Equal(4, chipOff.Voices!.Count);
+            Assert.All(chipOff.Voices, v => Assert.True(v.IsPeakOnly));
+
+            engine.SetEnabledPeakChips([chipOff.Key]);
+            for (int i = 0; i < 6; i++)
+            {
+                mockAudio.Drain(1024);
+                Thread.Sleep(25);
+            }
+            var snapOn = engine.GetSnapshot();
+            var chipOn = snapOn.Chips[0];
+            Assert.True(chipOn.PeaksEnabled);
+            Assert.Equal(VgmPeakState.Valid, chipOn.Voices![0].PeakState);
+            Assert.True(chipOn.Voices[0].PeakDisplayLinear > 0.01f);
+            engine.Stop();
+        }
+    }
+
+    private static byte[] BuildTestDmgVgm()
+    {
+        // 0xC0-byte VGM 1.61 with Game Boy DMG clock (4194304 Hz) at 0x80
+        byte[] data = [
+            0xB3, 0x16, 0x80, // NR52 power on
+            0xB3, 0x15, 0xFF, // NR51 L/R enable all
+            0xB3, 0x14, 0x77, // NR50 master volume max
+            0xB3, 0x01, 0x80, // NR11 50% duty
+            0xB3, 0x02, 0xF0, // NR12 vol 15
+            0xB3, 0x03, 0x80, // NR13 freq lo
+            0xB3, 0x04, 0x86, // NR14 trigger
+            0x61, 0x44, 0xAC, // wait 44100 samples (1.0s)
+            0x66
+        ];
+
+        byte[] vgm = new byte[0xC0 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000161u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0xC0u - 0x34u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x80, 4), 4194304u); // Game Boy DMG clock
+        data.CopyTo(vgm, 0xC0);
+        return vgm;
+    }
+
+    private static byte[] BuildTestNesVgm()
+    {
+        // 0xC0-byte VGM 1.61 with NES APU clock (1789773 Hz) at 0x84
+        byte[] data = [
+            0xB4, 0x15, 0x01, // enable Pulse 1
+            0xB4, 0x00, 0xBF, // 50% duty, constant vol 15
+            0xB4, 0x02, 0xFD, // timer lo
+            0xB4, 0x03, 0x08, // timer hi / length load
+            0x61, 0x44, 0xAC, // wait 44100 samples (1.0s)
+            0x66
+        ];
+
+        byte[] vgm = new byte[0xC0 + data.Length];
+        "Vgm "u8.CopyTo(vgm.AsSpan(0x00, 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x04, 4), (uint)(vgm.Length - 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x08, 4), 0x00000161u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x18, 4), 44100u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x34, 4), 0xC0u - 0x34u);
+        BinaryPrimitives.WriteUInt32LittleEndian(vgm.AsSpan(0x84, 4), 1789773u); // NES APU clock
+        data.CopyTo(vgm, 0xC0);
+        return vgm;
     }
 }

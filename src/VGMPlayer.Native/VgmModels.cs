@@ -164,6 +164,24 @@ public sealed record VgmPcmPitchInfo(
     double FrequencyHz,
     VgmPitchInfo? Note);
 
+public sealed record VgmPeakInfo(
+    uint VoiceId,
+    VgmPeakPath Path,
+    uint BusMask,
+    VgmOutputRole[] ChannelRoles,
+    string Name);
+
+public readonly record struct VgmVoicePeakSummary(
+    VgmPeakState State,
+    VgmPeakFlags Flags,
+    uint ValidMask,
+    ulong Begin,
+    ulong End,
+    float MaxPeak,
+    float LeftPeak,
+    float RightPeak,
+    bool HasStereo);
+
 public sealed class VgmLimitsConfig
 {
     public ulong Input { get; set; }

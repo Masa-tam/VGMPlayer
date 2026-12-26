@@ -10,13 +10,15 @@ public sealed unsafe class VgmPlayLibrary
     public IntPtr Handle { get; }
     internal VgmPlayerApiV1* Api { get; }
     internal VgmPlayerPcmApiV1* PcmApi { get; }
+    internal VgmPlayerPeakApiV1* PeakApi { get; }
     public string LoadedPath { get; }
 
-    private VgmPlayLibrary(IntPtr handle, VgmPlayerApiV1* api, VgmPlayerPcmApiV1* pcmApi, string loadedPath)
+    private VgmPlayLibrary(IntPtr handle, VgmPlayerApiV1* api, VgmPlayerPcmApiV1* pcmApi, VgmPlayerPeakApiV1* peakApi, string loadedPath)
     {
         Handle = handle;
         Api = api;
         PcmApi = pcmApi;
+        PeakApi = peakApi;
         LoadedPath = loadedPath;
     }
 
@@ -56,7 +58,17 @@ public sealed unsafe class VgmPlayLibrary
                         $"Incompatible vgmplay.dll PCM API: expected {VgmConstants.PcmApiMajor}.{VgmConstants.PcmApiMinor} (size >= {sizeof(VgmPlayerPcmApiV1)}).");
                 }
 
-                _instance = new VgmPlayLibrary(handle, api, pcmApi, candidate);
+                VgmPlayerPeakApiV1* peakApi = api->Peaks(VgmConstants.PeakApiMajor, VgmConstants.PeakApiMinor);
+                if (peakApi == null ||
+                    peakApi->Major != VgmConstants.PeakApiMajor ||
+                    peakApi->Minor != VgmConstants.PeakApiMinor ||
+                    peakApi->StructSize < (uint)sizeof(VgmPlayerPeakApiV1))
+                {
+                    throw new InvalidOperationException(
+                        $"Incompatible vgmplay.dll Peak API: expected {VgmConstants.PeakApiMajor}.{VgmConstants.PeakApiMinor} (size >= {sizeof(VgmPlayerPeakApiV1)}).");
+                }
+
+                _instance = new VgmPlayLibrary(handle, api, pcmApi, peakApi, candidate);
                 return _instance;
             }
             catch

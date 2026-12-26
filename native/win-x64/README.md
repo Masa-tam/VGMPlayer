@@ -1,13 +1,27 @@
-# libvgmplay v1.1.0-rc.3 (Windows x64)
+# libvgmplay ランタイム配置ディレクトリ (Windows x64)
 
-このディレクトリのバイナリおよびライセンス文書は、`ACoward-Kakuyomu/libvgmplay` のリリース候補 `v1.1.0-rc.3`（ローカル配置の `runtime/`）から取得したものです。
+このリポジトリでは、バイナリ肥大化・配布境界の明確化のため `vgmplay.dll` および展開されるライセンス通知ファイルを Git 管理対象外としています。
 
-- `vgmplay.dll` SHA-256: `a7a97dd87bc8157b537d1fadbf76b29cdc95e4ce74098ec56ab93308fd273df4`
-- Player C ABI: `1.4`（`1.0` / `1.1` / `1.2` / `1.3` 後方互換維持）
-- 主な変更（v1.1.0-rc.2 → v1.1.0-rc.3）:
-  - `open_with_opl4_rom` API 追加（ABI 1.4: YMF278B 波形 ROM 0x84 を含まない曲に利用者提供の 2 MiB ROM と任意 CRC32 を指定可能）
-  - 互換モードにおける一部 OKIM6258 DAC ストリーム再生ノイズ修正（`mame.okim6258` `1.2.1`）
-  - シーク後の観測状態復元、Voice / PCM / Peak 結果検査、不正クロック・終端欠落診断の改善
-- ランタイム要件: Windows 10 22H2+ / 11 x64 + Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64、`VCRUNTIME140_1.dll` 含む）
-- 配布時は `LICENSE` および `THIRD_PARTY_NOTICES.md` を保持してください。
-- 公式 v1.1.0-rc.3 のバイナリにはコード署名がありません。
+## 対象バージョン
+
+- バージョン・取得元 URL・SHA-256 は [../libvgmplay.lock.json](../libvgmplay.lock.json) で固定されています。
+- 現行バージョン: `libvgmplay v1.1.0`（Player C ABI `1.4` / `1.0`〜`1.3` 後方互換維持）
+- `libvgmplay-1.1.0-windows-x64.zip` SHA-256: `80abbce4f8b63c838afe1c31bbc2d86ae7d614ea06282bc325f6b33e339956dc`
+- `vgmplay.dll` SHA-256: `08ff43d4b39d4cfea2435719ed8fb031c35add67521e3c20b7f55eae94751cd9`
+
+## 取得方法
+
+リポジトリルートで以下を実行してください。
+
+```powershell
+# 公式 GitHub Releases から取得＋SHA-256 検証して配置（既存が一致する場合はスキップ）
+powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1
+
+# ローカルに展開済みの runtime ディレクトリから配置する場合（オフライン環境向け）
+powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1 -LocalDir .\runtime
+```
+
+## 動作要件・ライセンス
+
+- Windows 10 22H2+ / 11 x64 + Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64、`VCRUNTIME140_1.dll` 含む）
+- 配布時は `LICENSE` および `THIRD_PARTY_NOTICES.md` を保持してください（Release 公開・GitHub Actions では `THIRD_PARTY/libvgmplay/` へ自動同梱されます）。

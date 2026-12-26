@@ -15,3 +15,10 @@ TestResults/
 *.db-wal
 *.log
 *.wav
+
+# Externally fetched libvgmplay runtime binaries (restored via scripts/fetch-libvgmplay.ps1)
+runtime/
+native/win-x64/vgmplay.dll
+native/win-x64/LICENSE
+native/win-x64/THIRD_PARTY_NOTICES.md
+native/win-x64/VERSION.txt

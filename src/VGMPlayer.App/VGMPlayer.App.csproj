@@ -18,6 +18,10 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+  <Target Name="EnsureLibVgmPlayPresent" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\vgmplay.dll') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\LICENSE') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\THIRD_PARTY_NOTICES.md') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\VERSION.txt')"
+           Text="libvgmplay runtime files are missing under native\win-x64\. Run 'powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1' from the repository root." />
+  </Target>
   <Target Name="RemoveNativeAndRefPdbsOnPublish" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />

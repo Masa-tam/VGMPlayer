@@ -15,6 +15,10 @@
     <PackageReference Include="xunit" Version="2.9.*" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.*" />
   </ItemGroup>
+  <Target Name="EnsureLibVgmPlayPresent" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\vgmplay.dll')"
+           Text="native\win-x64\vgmplay.dll is missing. Run 'powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1' from the repository root." />
+  </Target>
   <ItemGroup>
     <None Include="..\..\native\win-x64\vgmplay.dll" Link="vgmplay.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

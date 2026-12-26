@@ -168,11 +168,9 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         float pR = snap?.MasterPeakRightDb ?? -90f;
         float hL = snap?.MasterPeakHoldLeftDb ?? -90f;
         float hR = snap?.MasterPeakHoldRightDb ?? -90f;
-        float rL = snap?.MasterRmsLeftDb ?? -90f;
-        float rR = snap?.MasterRmsRightDb ?? -90f;
 
-        DrawMeterBar(canvas, "L", new SKRect(barLeft, rect.Top + 21f, barRight, rect.Top + 32f), pL, rL, hL, grid, mutedPaint, labelFont, green, amber, red);
-        DrawMeterBar(canvas, "R", new SKRect(barLeft, rect.Top + 37f, barRight, rect.Top + 48f), pR, rR, hR, grid, mutedPaint, labelFont, green, amber, red);
+        DrawMeterBar(canvas, "L", new SKRect(barLeft, rect.Top + 21f, barRight, rect.Top + 32f), pL, hL, grid, mutedPaint, labelFont, green, amber, red);
+        DrawMeterBar(canvas, "R", new SKRect(barLeft, rect.Top + 37f, barRight, rect.Top + 48f), pR, hR, grid, mutedPaint, labelFont, green, amber, red);
 
         // dB scale ticks (avoid -1/0 overlap)
         float[] ticks = [-60f, -36f, -24f, -12f, -6f, 0f];
@@ -201,7 +199,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
 
     private static void DrawMeterBar(
         SKCanvas canvas, string label, SKRect bar,
-        float peakDb, float rmsDb, float holdDb,
+        float peakDb, float holdDb,
         SKColor grid, SKPaint mutedPaint, SKFont labelFont,
         SKColor green, SKColor amber, SKColor red)
     {
@@ -210,7 +208,6 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         using var bgPaint = new SKPaint { Color = grid.WithAlpha(110) };
         canvas.DrawRoundRect(bar, 2f, 2f, bgPaint);
 
-        float rmsNorm = DbToNorm(rmsDb, -60f, 0f);
         float peakNorm = DbToNorm(peakDb, -60f, 0f);
         float holdNorm = DbToNorm(holdDb, -60f, 0f);
 
@@ -222,14 +219,8 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
 
         if (peakNorm > 0.002f)
         {
-            using var peakPaint = new SKPaint { Shader = shader, Color = SKColors.White.WithAlpha(135) };
+            using var peakPaint = new SKPaint { Shader = shader };
             canvas.DrawRoundRect(new SKRect(bar.Left, bar.Top, bar.Left + bar.Width * peakNorm, bar.Bottom), 2f, 2f, peakPaint);
-        }
-
-        if (rmsNorm > 0.002f)
-        {
-            using var rmsPaint = new SKPaint { Shader = shader };
-            canvas.DrawRoundRect(new SKRect(bar.Left, bar.Top + 1f, bar.Left + bar.Width * rmsNorm, bar.Bottom - 1f), 2f, 2f, rmsPaint);
         }
 
         if (holdNorm > 0.01f)
@@ -432,7 +423,6 @@ public sealed class ChipScopeMeterControl : SkiaBitmapControl
     private float _peakRDb = -90f;
     private float _holdLDb = -90f;
     private float _holdRDb = -90f;
-    private bool _clipped;
     private float[]? _waveL;
     private float[]? _waveR;
     private bool _showWaveform = true;
@@ -453,7 +443,7 @@ public sealed class ChipScopeMeterControl : SkiaBitmapControl
         _peakRDb = peakRDb;
         _holdLDb = holdLDb;
         _holdRDb = holdRDb;
-        _clipped = clipped;
+        _ = clipped;
         _waveL = waveL;
         _waveR = waveR;
         _showWaveform = showWaveform;
@@ -534,9 +524,9 @@ public sealed class ChipScopeMeterControl : SkiaBitmapControl
             canvas.DrawLine(barWidth * hr, rBg.Top, barWidth * hr, rBg.Bottom, holdPaint);
 
         float maxDb = Math.Max(_peakLDb, _peakRDb);
-        string dbText = _clipped ? "CLIP!" : (maxDb <= -89f ? "-∞ dB" : $"{maxDb:F1} dB");
+        string dbText = maxDb <= -89f ? "-∞ dB" : (maxDb > 0.05f ? $"+{maxDb:F1} dB" : $"{maxDb:F1} dB");
         using var font = new SKFont(MonoTypeface, 9.5f);
-        using var textPaint = new SKPaint { Color = _clipped ? red : textColor, IsAntialias = true };
+        using var textPaint = new SKPaint { Color = maxDb > 0f ? red : textColor, IsAntialias = true };
         float textY = meterTop + meterHeight * 0.5f + 3.2f;
         canvas.DrawText(dbText, width, textY, SKTextAlign.Right, font, textPaint);
     }

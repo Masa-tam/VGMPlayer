@@ -65,6 +65,7 @@ jobs:
         run: dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 -p:Version=${{ env.APP_VERSION }} -p:AssemblyVersion=${{ env.APP_FILE_VERSION }} -p:FileVersion=${{ env.APP_FILE_VERSION }} -p:InformationalVersion=${{ env.APP_VERSION }}
 
       - name: Verify published artifacts and package ZIP
+        id: package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -102,14 +103,32 @@ jobs:
           "$hash  $zipName" | Set-Content -LiteralPath "$zipPath.sha256" -Encoding ascii
           Write-Host "Packaged $zipPath ($hash)"
 
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          ./scripts/extract-release-notes.ps1 -Tag $tag -OutputPath $notesPath -ZipName $zipName -ZipSha256 $hash
+          if ((Test-Path -LiteralPath $notesPath) -and (Get-Item -LiteralPath $notesPath).Length -gt 0) {
+            "has_notes=true" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+            "notes_path=$notesPath" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+          }
+          else {
+            "has_notes=false" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+          }
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v7
         with:
           name: VGMPlayer-win-x64
           path: dist/*
 
-      - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
+      - name: Publish GitHub Release (from CHANGELOG.md)
+        if: github.ref_type == 'tag' && steps.package.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: ${{ steps.package.outputs.notes_path }}
+          generate_release_notes: false
+          files: dist/*
+
+      - name: Publish GitHub Release (auto-generated fallback)
+        if: github.ref_type == 'tag' && steps.package.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true

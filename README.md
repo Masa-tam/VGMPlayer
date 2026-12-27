@@ -42,7 +42,7 @@ dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x6
 dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64
 ```
 
-Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書（`LICENSE`・`THIRD_PARTY_NOTICES.md`・`THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`）のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。GitHub Releases（`v*` タグ）では GitHub Actions がこれらを自動同梱した ZIP と SHA-256 を生成します。
+Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書（`LICENSE`・`THIRD_PARTY_NOTICES.md`・`THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`）のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。GitHub Releases（`v*` タグ）では GitHub Actions がこれらを自動同梱した ZIP と SHA-256 を生成し、[CHANGELOG.md](CHANGELOG.md) の該当バージョンからリリースノートを作成します。
 
 ## デバッグビルドでの英語表記確認
 
@@ -74,6 +74,7 @@ Debug ビルド（`#if DEBUG`）では、保存設定を書き換えずに英語
 
 ### ライセンス
 
+- 変更履歴は [CHANGELOG.md](CHANGELOG.md) を参照してください。
 - VGMPlayer 本体は **MIT License**（[LICENSE](LICENSE)）で公開しています。
 - 依存ライブラリ（`libvgmplay` / `NAudio` / `Microsoft.Data.Sqlite` / `SkiaSharp` / `SQLitePCLRaw`）のライセンスおよび第三者通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
 
@@ -121,7 +122,7 @@ dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x6
 dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64
 ```
 
-Release builds produce a framework-dependent single-file `VGMPlayer.exe` (`win-x64`) alongside native libraries (`vgmplay.dll`, `libSkiaSharp.dll`, `e_sqlite3.dll`) and license notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY/libvgmplay/*`, `THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`) under `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/`. GitHub Actions packages these with a `.sha256` checksum on `v*` tag releases.
+Release builds produce a framework-dependent single-file `VGMPlayer.exe` (`win-x64`) alongside native libraries (`vgmplay.dll`, `libSkiaSharp.dll`, `e_sqlite3.dll`) and license notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY/libvgmplay/*`, `THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`) under `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/`. GitHub Actions packages these with a `.sha256` checksum on `v*` tag releases and populates the release notes from [CHANGELOG.md](CHANGELOG.md).
 
 ### Testing English UI in Debug Builds
 
@@ -153,5 +154,6 @@ Debug builds (`#if DEBUG`) include temporary overrides that do not alter saved s
 
 #### License
 
+- See [CHANGELOG.md](CHANGELOG.md) for the release history.
 - VGMPlayer is licensed under the **MIT License** ([LICENSE](LICENSE)).
 - Third-party dependency licenses and notices (`libvgmplay`, `NAudio`, `Microsoft.Data.Sqlite`, `SkiaSharp`, `SQLitePCLRaw`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

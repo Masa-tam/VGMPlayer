@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1
 dotnet restore VGMPlayer.sln
 dotnet build VGMPlayer.sln -c Debug --no-restore
 dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x64 --no-build
-dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 --no-restore
+dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64
 ```
 
 Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書（`LICENSE`・`THIRD_PARTY_NOTICES.md`・`THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`）のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。GitHub Releases（`v*` タグ）では GitHub Actions がこれらを自動同梱した ZIP と SHA-256 を生成します。
@@ -52,9 +52,28 @@ Debug ビルド（`#if DEBUG`）では、保存設定を書き換えずに英語
 - **コマンドライン引数**: `VGMPlayer.exe --lang=en`（または `--lang en` / `/lang:en` / `--lang=ja`）
 - **環境変数**: `VGMPLAYER_LANG=en`（または `ja`）
 
-## 動作要件・ライセンス
+## 動作要件・利用方法・ライセンス
 
-- Windows 10 22H2+ / 11 x64、.NET 10、Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）
+### 利用方法（配布バイナリ）
+
+1. GitHub Releases から `VGMPlayer-v*-win-x64.zip` をダウンロードします（必要に応じて同梱の `.sha256` ファイルでハッシュ値を検証できます）。
+2. 任意のフォルダに展開し、`VGMPlayer.exe` を起動します。
+3. 現在の配布バイナリはコード署名（Authenticode）なしのため、初回起動時に **Windows Defender SmartScreen** の警告が表示される場合があります。検証には `.sha256` ファイルをご利用ください。
+
+### 動作要件
+
+- Windows 10 22H2+ / 11 (x64)
+- **[.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)**（通常の .NET Runtime ではなく **Desktop Runtime** が必要です）
+- Microsoft Visual C++ 2015–2022 再頒布可能パッケージ (x64)
+
+### データ保存先・アンインストール
+
+- 設定およびライブラリデータベースは `%LocalAppData%\VGMPlayer\vgmplayer.db` に保存されます（レジストリは使用しません）。
+- 登録した元の VGM / VGZ ファイルは変更・コピーしません。
+- アンインストールする場合は、展開したフォルダと `%LocalAppData%\VGMPlayer` を削除してください。
+
+### ライセンス
+
 - VGMPlayer 本体は **MIT License**（[LICENSE](LICENSE)）で公開しています。
 - 依存ライブラリ（`libvgmplay` / `NAudio` / `Microsoft.Data.Sqlite` / `SkiaSharp` / `SQLitePCLRaw`）のライセンスおよび第三者通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
 
@@ -99,7 +118,7 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1
 dotnet restore VGMPlayer.sln
 dotnet build VGMPlayer.sln -c Debug --no-restore
 dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x64 --no-build
-dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 --no-restore
+dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64
 ```
 
 Release builds produce a framework-dependent single-file `VGMPlayer.exe` (`win-x64`) alongside native libraries (`vgmplay.dll`, `libSkiaSharp.dll`, `e_sqlite3.dll`) and license notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY/libvgmplay/*`, `THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`) under `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/`. GitHub Actions packages these with a `.sha256` checksum on `v*` tag releases.
@@ -112,8 +131,27 @@ Debug builds (`#if DEBUG`) include temporary overrides that do not alter saved s
 - **Command-line flag**: `VGMPlayer.exe --lang=en` (also `--lang en`, `/lang:en`, `--lang=ja`)
 - **Environment variable**: `VGMPLAYER_LANG=en` (or `ja`)
 
-### Requirements & License
+### Getting Started, Requirements & License
 
-- Windows 10 22H2+ / 11 x64, .NET 10, Microsoft Visual C++ 2015–2022 Redistributable (x64)
+#### Using Prebuilt Releases
+
+1. Download `VGMPlayer-v*-win-x64.zip` from GitHub Releases (optionally verify its checksum using the accompanying `.sha256` file).
+2. Extract the archive to any folder and launch `VGMPlayer.exe`.
+3. Release binaries are currently unsigned (no Authenticode certificate), so **Windows Defender SmartScreen** may show a warning on first launch. Use the `.sha256` file to verify archive integrity.
+
+#### Requirements
+
+- Windows 10 22H2+ / 11 (x64)
+- **[.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)** (**Desktop Runtime** is required; the base .NET Runtime alone is not sufficient)
+- Microsoft Visual C++ 2015–2022 Redistributable (x64)
+
+#### Data Storage & Uninstall
+
+- Settings and the library database are stored at `%LocalAppData%\VGMPlayer\vgmplayer.db` (no registry entries are written).
+- Original VGM / VGZ files are never modified or copied.
+- To uninstall, delete the extracted application folder and `%LocalAppData%\VGMPlayer`.
+
+#### License
+
 - VGMPlayer is licensed under the **MIT License** ([LICENSE](LICENSE)).
 - Third-party dependency licenses and notices (`libvgmplay`, `NAudio`, `Microsoft.Data.Sqlite`, `SkiaSharp`, `SQLitePCLRaw`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -58,6 +59,34 @@ public partial class SettingsDialog : Window
         SelectByTag(MelodyModeCombo, _settings.Banks.MelodyMode.ToString(CultureInfo.InvariantCulture));
 
         BuildCoreChoicesUi();
+        VersionInfoText.Text = FormatVersionInfo();
+    }
+
+    private static string FormatVersionInfo()
+    {
+        var asm = typeof(SettingsDialog).Assembly;
+        string? rawVersion = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (string.IsNullOrWhiteSpace(rawVersion))
+            rawVersion = asm.GetName().Version?.ToString(3) ?? "1.0.0";
+        int plusIdx = rawVersion.IndexOf('+');
+        string appVer = plusIdx >= 0 ? rawVersion[..plusIdx] : rawVersion;
+
+        string libVerPath = System.IO.Path.Combine(AppContext.BaseDirectory, "THIRD_PARTY", "libvgmplay", "VERSION.txt");
+        string? libVer = null;
+        try
+        {
+            if (System.IO.File.Exists(libVerPath))
+                libVer = System.IO.File.ReadAllText(libVerPath).Trim();
+        }
+        catch
+        {
+            libVer = null;
+        }
+
+        string libPart = string.IsNullOrWhiteSpace(libVer)
+            ? $"libvgmplay (ABI {VgmConstants.PlayerMajor}.{VgmConstants.PlayerMinor})"
+            : $"libvgmplay {libVer} (ABI {VgmConstants.PlayerMajor}.{VgmConstants.PlayerMinor})";
+        return $"VGMPlayer v{appVer}  |  {libPart}  |  MIT";
     }
 
     private void BuildCoreChoicesUi()

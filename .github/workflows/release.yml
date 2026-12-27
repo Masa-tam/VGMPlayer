@@ -39,13 +39,33 @@ jobs:
       - name: Test
         run: dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x64 --no-build
 
-      - name: Publish (Release win-x64)
-        run: dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 --no-restore
-
-      - name: Verify published artifacts and package ZIP
+      - name: Resolve release version
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'dev' }
+          $stripped = $tag -replace '^v', ''
+          if ($stripped -match '^(\d+\.\d+\.\d+)') {
+            $majorMinorPatch = $Matches[1]
+            $appVersion = $stripped
+            $appFileVersion = "$majorMinorPatch.0"
+          }
+          else {
+            $appVersion = '1.0.0-dev'
+            $appFileVersion = '1.0.0.0'
+          }
+          "RELEASE_TAG=$tag" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          "APP_VERSION=$appVersion" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          "APP_FILE_VERSION=$appFileVersion" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host "Resolved release version: tag=$tag, version=$appVersion, fileVersion=$appFileVersion"
+
+      - name: Publish (Release win-x64)
+        run: dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 -p:Version=${{ env.APP_VERSION }} -p:AssemblyVersion=${{ env.APP_FILE_VERSION }} -p:FileVersion=${{ env.APP_FILE_VERSION }} -p:InformationalVersion=${{ env.APP_VERSION }}
+
+      - name: Verify published artifacts and package ZIP
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $pub = 'src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish'
@@ -72,7 +92,7 @@ jobs:
             throw "Unexpected PDB files found in publish output: $($pdbs.FullName -join ', ')"
           }
 
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'dev' }
+          $tag = if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { 'dev' }
           New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
           $zipName = "VGMPlayer-$tag-win-x64.zip"
           $zipPath = Join-Path 'dist' $zipName

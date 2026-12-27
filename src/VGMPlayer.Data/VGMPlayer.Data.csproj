@@ -8,6 +8,6 @@
     <ProjectReference Include="..\VGMPlayer.Native\VGMPlayer.Native.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 </Project>

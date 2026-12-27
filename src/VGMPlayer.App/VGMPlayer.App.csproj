@@ -22,6 +22,18 @@
     <Error Condition="!Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\vgmplay.dll') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\LICENSE') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\THIRD_PARTY_NOTICES.md') or !Exists('$(MSBuildThisFileDirectory)..\..\native\win-x64\VERSION.txt')"
            Text="libvgmplay runtime files are missing under native\win-x64\. Run 'powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1' from the repository root." />
   </Target>
+  <Target Name="IncludeSkiaSharpNoticesOnPublish" AfterTargets="ComputeFilesToPublish">
+    <PropertyGroup>
+      <_SkiaSharpDllPath>@(ResolvedFileToPublish->WithMetadataValue('Filename', 'libSkiaSharp')->WithMetadataValue('Extension', '.dll'))</_SkiaSharpDllPath>
+      <_SkiaSharpNoticePath Condition="'$(_SkiaSharpDllPath)' != ''">$([System.IO.Path]::GetFullPath('$([System.IO.Path]::GetDirectoryName('$(_SkiaSharpDllPath)'))\..\..\..\THIRD-PARTY-NOTICES.txt'))</_SkiaSharpNoticePath>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_SkiaSharpNoticePath)' != '' and Exists('$(_SkiaSharpNoticePath)')">
+      <ResolvedFileToPublish Include="$(_SkiaSharpNoticePath)">
+        <RelativePath>THIRD_PARTY\SkiaSharp\THIRD-PARTY-NOTICES.txt</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
   <Target Name="RemoveNativeAndRefPdbsOnPublish" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
@@ -40,6 +52,8 @@
     <PackageReference Include="SkiaSharp" Version="3.119.*" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\native\win-x64\vgmplay.dll" Link="vgmplay.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\native\win-x64\LICENSE" Link="THIRD_PARTY\libvgmplay\LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\native\win-x64\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY\libvgmplay\THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />

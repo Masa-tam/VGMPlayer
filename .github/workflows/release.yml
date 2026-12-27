@@ -51,12 +51,15 @@ jobs:
           $pub = 'src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish'
           $required = @(
             'VGMPlayer.exe',
+            'LICENSE',
+            'THIRD_PARTY_NOTICES.md',
             'vgmplay.dll',
             'libSkiaSharp.dll',
             'e_sqlite3.dll',
             'THIRD_PARTY/libvgmplay/LICENSE',
             'THIRD_PARTY/libvgmplay/THIRD_PARTY_NOTICES.md',
-            'THIRD_PARTY/libvgmplay/VERSION.txt'
+            'THIRD_PARTY/libvgmplay/VERSION.txt',
+            'THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt'
           )
           foreach ($rel in $required) {
             $path = Join-Path $pub $rel

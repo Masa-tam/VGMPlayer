@@ -44,4 +44,5 @@ Release 公開時は単一ファイル公開（フレームワーク依存 / `wi
 ## 動作要件・ライセンス
 
 - Windows 10 22H2+ / 11 x64、.NET 10、Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）
-- `libvgmplay` のライセンスおよび第三者通知は `scripts/fetch-libvgmplay.ps1` 実行後に配置される `native/win-x64/LICENSE`・`native/win-x64/THIRD_PARTY_NOTICES.md`（配布物では `THIRD_PARTY/libvgmplay/`）を参照してください。
+- VGMPlayer 本体は **MIT License**（[LICENSE](LICENSE)）で公開しています。
+- 依存ライブラリ（`libvgmplay` / `NAudio` / `Microsoft.Data.Sqlite` / `SkiaSharp` / `SQLitePCLRaw`）のライセンスおよび第三者通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。配布アーカイブには `LICENSE`・`THIRD_PARTY_NOTICES.md` および `THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt` が同梱されます。

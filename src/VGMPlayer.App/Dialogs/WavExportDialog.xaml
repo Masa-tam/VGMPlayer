@@ -1,8 +1,8 @@
 <Window x:Class="VGMPlayer.App.Dialogs.WavExportDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WAV ファイル出力（単曲）"
-        Width="490" Height="395"
+        Title="{DynamicResource Str_Wav_Title}"
+        Width="520" Height="405"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource BgBrush}"
@@ -22,14 +22,14 @@
                    TextTrimming="CharacterEllipsis" Margin="0,0,0,12" />
 
         <StackPanel Grid.Row="1" Margin="0,0,0,10">
-            <TextBlock Text="出力先ファイル" Margin="0,0,0,4" />
+            <TextBlock Text="{DynamicResource Str_Wav_OutputFile}" Margin="0,0,0,4" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="OutputPathBox" Grid.Column="0" Padding="6,3" />
-                <Button Grid.Column="1" Content="参照..." Width="72" Margin="6,0,0,0" Click="Browse_Click" />
+                <Button Grid.Column="1" Content="{DynamicResource Str_Common_Browse}" Width="78" Margin="6,0,0,0" Click="Browse_Click" />
             </Grid>
         </StackPanel>
 
@@ -40,14 +40,14 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0">
-                <TextBlock Text="フォーマット" Margin="0,0,0,4" />
+                <TextBlock Text="{DynamicResource Str_Wav_Format}" Margin="0,0,0,4" />
                 <ComboBox x:Name="FormatCombo">
-                    <ComboBoxItem Content="16-bit 整数 PCM (S16)" Tag="S16" />
-                    <ComboBoxItem Content="32-bit float PCM (F32)" Tag="F32" />
+                    <ComboBoxItem Content="{DynamicResource Str_Wav_S16}" Tag="S16" />
+                    <ComboBoxItem Content="{DynamicResource Str_Wav_F32}" Tag="F32" />
                 </ComboBox>
             </StackPanel>
             <StackPanel Grid.Column="2">
-                <TextBlock Text="サンプルレート (Hz)" Margin="0,0,0,4" />
+                <TextBlock Text="{DynamicResource Str_Set_SampleRate}" Margin="0,0,0,4" />
                 <ComboBox x:Name="RateCombo">
                     <ComboBoxItem Content="44100" Tag="44100" />
                     <ComboBoxItem Content="48000" Tag="48000" />
@@ -57,10 +57,10 @@
         </Grid>
 
         <StackPanel Grid.Row="3" Margin="0,0,0,12">
-            <CheckBox x:Name="ApplyDspCheck" Content="DSP 処理（ラウドネス補正 / 15バンドEQ / 音量 / リミッター）を反映する"
+            <CheckBox x:Name="ApplyDspCheck" Content="{DynamicResource Str_Wav_ApplyDsp}"
                       IsChecked="True" Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}"
                       Checked="ApplyDspCheck_Changed" Unchecked="ApplyDspCheck_Changed" />
-            <CheckBox x:Name="ApplyChipControlsCheck" Content="現在のチップ別 Gain / Mute / Solo 設定を反映する"
+            <CheckBox x:Name="ApplyChipControlsCheck" Content="{DynamicResource Str_Wav_ApplyChips}"
                       IsChecked="True" Margin="20,0,0,0" Foreground="{DynamicResource TextBrush}" />
             <TextBlock x:Name="LoudnessInfoText" FontSize="11" Margin="20,6,0,0"
                        Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
@@ -68,12 +68,12 @@
 
         <StackPanel Grid.Row="4">
             <ProgressBar x:Name="ExportProgress" Height="16" Minimum="0" Maximum="1" Value="0" />
-            <TextBlock x:Name="StatusText" Text="待機中" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" />
+            <TextBlock x:Name="StatusText" Text="{DynamicResource Str_Wav_Idle}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" />
         </StackPanel>
 
         <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="ExportBtn" Content="出力開始" Width="92" IsDefault="True" Margin="0,0,8,0" Click="Export_Click" />
-            <Button x:Name="CancelBtn" Content="閉じる" Width="88" Click="Cancel_Click" />
+            <Button x:Name="ExportBtn" Content="{DynamicResource Str_Wav_Start}" Width="98" IsDefault="True" Margin="0,0,8,0" Click="Export_Click" />
+            <Button x:Name="CancelBtn" Content="{DynamicResource Str_Common_Close}" Width="88" Click="Cancel_Click" />
         </StackPanel>
     </Grid>
 </Window>

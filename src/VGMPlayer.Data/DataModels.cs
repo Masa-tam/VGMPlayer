@@ -19,6 +19,7 @@ public sealed class AppSettings
     public VgmParseMode DefaultParseMode { get; set; } = VgmParseMode.Compat;
     public PlaybackRepeatMode RepeatMode { get; set; } = PlaybackRepeatMode.Sequential;
     public string Theme { get; set; } = "Dark";
+    public string UiLanguage { get; set; } = "Auto";
     public bool MinimizeToTrayOnClose { get; set; }
     public bool ChipMixerShowWaveform { get; set; } = true;
     public bool ChipMixerShowKeyboard { get; set; } = true;
@@ -47,6 +48,7 @@ public sealed class AppSettings
         DefaultParseMode = DefaultParseMode,
         RepeatMode = RepeatMode,
         Theme = Theme,
+        UiLanguage = UiLanguage,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
         ChipMixerShowWaveform = ChipMixerShowWaveform,
         ChipMixerShowKeyboard = ChipMixerShowKeyboard,
@@ -176,10 +178,18 @@ public sealed class TrackRecord
     public bool HasLoop => LoopTicks > 0;
     public bool HasDualChip => Chips.Any(c => c.Instance >= 1);
 
-    public string DisplayTitle => FirstNonEmpty(TitleJp, TitleEn, System.IO.Path.GetFileNameWithoutExtension(Path));
-    public string DisplayGame => FirstNonEmpty(GameJp, GameEn);
-    public string DisplayAuthor => FirstNonEmpty(AuthorJp, AuthorEn);
-    public string DisplaySystem => FirstNonEmpty(SystemJp, SystemEn);
+    public string DisplayTitle => AppLanguage.IsJapanese
+        ? FirstNonEmpty(TitleJp, TitleEn, System.IO.Path.GetFileNameWithoutExtension(Path))
+        : FirstNonEmpty(TitleEn, TitleJp, System.IO.Path.GetFileNameWithoutExtension(Path));
+    public string DisplayGame => AppLanguage.IsJapanese
+        ? FirstNonEmpty(GameJp, GameEn)
+        : FirstNonEmpty(GameEn, GameJp);
+    public string DisplayAuthor => AppLanguage.IsJapanese
+        ? FirstNonEmpty(AuthorJp, AuthorEn)
+        : FirstNonEmpty(AuthorEn, AuthorJp);
+    public string DisplaySystem => AppLanguage.IsJapanese
+        ? FirstNonEmpty(SystemJp, SystemEn)
+        : FirstNonEmpty(SystemEn, SystemJp);
     public string VgmVersionText => $"{(VgmVersion >> 8) & 0xFF:X}.{VgmVersion & 0xFF:X2}";
 
     public string DurationText
@@ -208,7 +218,7 @@ public sealed class TrackRecord
 
     public string LufsText => Analysis is not null && double.IsFinite(Analysis.IntegratedLufs)
         ? (AnalysisStale ? $"{Analysis.IntegratedLufs:F1}*" : $"{Analysis.IntegratedLufs:F1}")
-        : "未解析";
+        : AppLanguage.T("未解析", "Pending");
 
     public string AnalyzedCoresSummary
     {
@@ -239,9 +249,11 @@ public sealed class TrackRecord
     {
         get
         {
-            if (IsMissing) return "欠損";
+            if (IsMissing) return AppLanguage.T("欠損", "Missing");
+            if (Status == "欠損") return AppLanguage.T("欠損", "Missing");
+            if (Status == "エラー") return AppLanguage.T("エラー", "Error");
             if (Status != "Ok") return Status;
-            if (WarningCount > 0) return $"警告({WarningCount})";
+            if (WarningCount > 0) return AppLanguage.T($"警告({WarningCount})", $"Warn({WarningCount})");
             if (HasOpna) return "OPNA";
             return "OK";
         }

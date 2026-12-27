@@ -44,31 +44,41 @@ public partial class TrackOverrideDialog : Window
     private void LoadDiagnostics(TrackRecord track, AppSettings appSettings)
     {
         var meta = new StringBuilder();
-        meta.AppendLine($"VGM バージョン: {track.VgmVersionText}    長さ: {track.DurationText}");
-        meta.AppendLine($"ゲーム: {track.DisplayGame}    システム: {track.DisplaySystem}");
-        meta.AppendLine($"作曲者: {track.DisplayAuthor}    日付: {track.ReleaseDate}");
-        meta.AppendLine($"LUFS: {track.LufsText}    作成者: {track.Creator}");
+        meta.AppendLine(AppLanguage.T(
+            $"VGM バージョン: {track.VgmVersionText}    長さ: {track.DurationText}",
+            $"VGM Version: {track.VgmVersionText}    Length: {track.DurationText}"));
+        meta.AppendLine(AppLanguage.T(
+            $"ゲーム: {track.DisplayGame}    システム: {track.DisplaySystem}",
+            $"Game: {track.DisplayGame}    System: {track.DisplaySystem}"));
+        meta.AppendLine(AppLanguage.T(
+            $"作曲者: {track.DisplayAuthor}    日付: {track.ReleaseDate}",
+            $"Author: {track.DisplayAuthor}    Date: {track.ReleaseDate}"));
+        meta.AppendLine(AppLanguage.T(
+            $"LUFS: {track.LufsText}    作成者: {track.Creator}",
+            $"LUFS: {track.LufsText}    Packager: {track.Creator}"));
         if (!string.IsNullOrWhiteSpace(track.AnalyzedCoresSummary))
-            meta.AppendLine($"解析コア: {track.AnalyzedCoresSummary}");
+            meta.AppendLine(AppLanguage.T($"解析コア: {track.AnalyzedCoresSummary}", $"Analyzed cores: {track.AnalyzedCoresSummary}"));
         if (!string.IsNullOrWhiteSpace(track.Notes))
-            meta.AppendLine($"注記: {track.Notes}");
+            meta.AppendLine(AppLanguage.T($"注記: {track.Notes}", $"Notes: {track.Notes}"));
         MetaText.Text = meta.ToString().TrimEnd();
 
         var chipsSb = new StringBuilder();
         foreach (var c in track.Chips)
             chipsSb.AppendLine($"• {c.DisplayName} #{c.Instance}  ({c.ClockHz:N0} Hz, ID=0x{c.ChipId:X2}, Var={c.Variant})");
-        ChipsBox.Text = chipsSb.Length > 0 ? chipsSb.ToString().TrimEnd() : "(なし)";
+        ChipsBox.Text = chipsSb.Length > 0 ? chipsSb.ToString().TrimEnd() : AppLanguage.T("(なし)", "(None)");
 
         var wb = new StringBuilder();
         try
         {
             if (track.IsMissing)
             {
-                WarningsBox.Text = "元ファイルが見つかりません。";
+                WarningsBox.Text = AppLanguage.T("元ファイルが見つかりません。", "Source file not found.");
                 return;
             }
             var settings = VgmDatabase.ResolvePlaybackSettings(track, appSettings);
-            wb.AppendLine($"実効解析モード: {settings.ParseMode} ({(int)settings.ParseMode})");
+            wb.AppendLine(AppLanguage.T(
+                $"実効解析モード: {settings.ParseMode} ({(int)settings.ParseMode})",
+                $"Effective parse mode: {settings.ParseMode} ({(int)settings.ParseMode})"));
 
             byte[] data = System.IO.File.ReadAllBytes(track.Path);
             var (limits, defaults) = VgmPlayerHandle.GetDefaults();
@@ -83,7 +93,7 @@ public partial class TrackOverrideDialog : Window
                 var ch = player.GetChip(i);
                 var vol = player.GetVolume(i);
                 string ssgPart = vol.HasSsg
-                    ? $", SSG ×{vol.EffectiveSsg:0.###}" + (vol.Ssg != vol.EffectiveSsg / Math.Max(1e-9, vol.Master) ? " (補正済)" : string.Empty)
+                    ? $", SSG ×{vol.EffectiveSsg:0.###}" + (vol.Ssg != vol.EffectiveSsg / Math.Max(1e-9, vol.Master) ? AppLanguage.T(" (補正済)", " (adjusted)") : string.Empty)
                     : string.Empty;
                 volSb.AppendLine($"• {ch.DisplayName} #{ch.Key.Instance}  ({ch.ClockHz:N0} Hz, ID=0x{ch.Key.Chip:X2}, Var={ch.Variant}) [Main ×{vol.EffectiveMain:0.###}{ssgPart}]");
             }
@@ -97,7 +107,7 @@ public partial class TrackOverrideDialog : Window
             var warns = player.GetWarnings();
             if (warns.Count == 0)
             {
-                wb.AppendLine("警告はありません。");
+                wb.AppendLine(AppLanguage.T("警告はありません。", "No warnings."));
             }
             else
             {
@@ -108,7 +118,7 @@ public partial class TrackOverrideDialog : Window
         }
         catch (Exception ex)
         {
-            wb.AppendLine($"検査エラー: {ex.Message}");
+            wb.AppendLine(AppLanguage.T($"検査エラー: {ex.Message}", $"Inspection error: {ex.Message}"));
             WarningsBox.Text = wb.ToString().TrimEnd();
         }
     }
@@ -120,7 +130,7 @@ public partial class TrackOverrideDialog : Window
         {
             if (!ulong.TryParse(RepeatsBox.Text.Trim(), out ulong r))
             {
-                MessageBox.Show(this, "追加ループ回数は 0 以上の整数で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, AppLanguage.T("追加ループ回数は 0 以上の整数で入力してください。", "Extra loops must be a non-negative integer."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             repeats = r;
@@ -131,7 +141,7 @@ public partial class TrackOverrideDialog : Window
         {
             if (!double.TryParse(FadeBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double f) || f < 0)
             {
-                MessageBox.Show(this, "フェード秒数は 0 以上の数値で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, AppLanguage.T("フェード秒数は 0 以上の数値で入力してください。", "Fade duration must be a non-negative number."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             fade = f;
@@ -142,7 +152,7 @@ public partial class TrackOverrideDialog : Window
         {
             if (!double.TryParse(TargetLufsBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double l) || l < -60 || l > 0)
             {
-                MessageBox.Show(this, "目標 LUFS は -60.0 〜 0.0 で入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, AppLanguage.T("目標 LUFS は -60.0 〜 0.0 で入力してください。", "Target LUFS must be between -60.0 and 0.0."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             targetLufs = l;
@@ -155,7 +165,7 @@ public partial class TrackOverrideDialog : Window
         if (!string.IsNullOrWhiteSpace(OpllBankBox.Text) &&
             (!string.IsNullOrWhiteSpace(OpllMelodyBox.Text) || !string.IsNullOrWhiteSpace(OpllRhythmBox.Text)))
         {
-            MessageBox.Show(this, "YM2413 一体バンクと旋律/リズム個別指定は併用できません。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, AppLanguage.T("YM2413 一体バンクと旋律/リズム個別指定は併用できません。", "YM2413 combined bank cannot be used together with separate melody/rhythm banks."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -200,7 +210,7 @@ public partial class TrackOverrideDialog : Window
 
     private void Browse(TextBox box)
     {
-        var dlg = new OpenFileDialog { Filter = "音色 / ROM (*.bin;*.rom)|*.bin;*.rom|すべて|*.*" };
+        var dlg = new OpenFileDialog { Filter = AppLanguage.T("音色 / ROM (*.bin;*.rom)|*.bin;*.rom|すべて|*.*", "Banks / ROM (*.bin;*.rom)|*.bin;*.rom|All Files|*.*") };
         if (dlg.ShowDialog(this) == true)
             box.Text = dlg.FileName;
     }

@@ -20,26 +20,32 @@ public partial class PcmPitchDialog : Window
 
         var sb = new StringBuilder();
         if (voice.PcmSampleKey is { } sk)
-            sb.AppendLine($"形式: {sk.Format}  /  サンプル数: {sk.SampleCount:N0}  /  ID: {sk.Sha256Hex[..12]}…");
-        sb.AppendLine($"現在の再生速度: {voice.PcmSpeed:F1} samples/s ({voice.PcmSpeed / 1000.0:F2} kS/s)");
+            sb.AppendLine(AppLanguage.T(
+                $"形式: {sk.Format}  /  サンプル数: {sk.SampleCount:N0}  /  ID: {sk.Sha256Hex[..12]}…",
+                $"Format: {sk.Format}  /  Samples: {sk.SampleCount:N0}  /  ID: {sk.Sha256Hex[..12]}…"));
+        sb.AppendLine(AppLanguage.T(
+            $"現在の再生速度: {voice.PcmSpeed:F1} samples/s ({voice.PcmSpeed / 1000.0:F2} kS/s)",
+            $"Current playback rate: {voice.PcmSpeed:F1} samples/s ({voice.PcmSpeed / 1000.0:F2} kS/s)"));
 
         if (voice.PcmCacheKey is not null && service.TryGetEntry(voice.PcmCacheKey, out var entry))
         {
             if (entry.HasPitch)
             {
                 double autoHz = entry.CyclesPerSample * voice.PcmSpeed;
-                string per = entry.HasPeriodicity ? $" (周期性 {entry.Periodicity:F2})" : string.Empty;
-                sb.AppendLine($"自動推定: {autoHz:F1} Hz{per}");
+                string per = entry.HasPeriodicity
+                    ? AppLanguage.T($" (周期性 {entry.Periodicity:F2})", $" (periodicity {entry.Periodicity:F2})")
+                    : string.Empty;
+                sb.AppendLine(AppLanguage.T($"自動推定: {autoHz:F1} Hz{per}", $"Auto-estimated: {autoHz:F1} Hz{per}"));
             }
             else
             {
-                sb.AppendLine("自動推定: 判定不能");
+                sb.AppendLine(AppLanguage.T("自動推定: 判定不能", "Auto-estimated: undetermined"));
             }
 
             if (entry.ManualCyclesPerSample.HasValue)
             {
                 double manHz = entry.ManualCyclesPerSample.Value * voice.PcmSpeed;
-                sb.Append($"手動補正: {manHz:F1} Hz (適用中)");
+                sb.Append(AppLanguage.T($"手動補正: {manHz:F1} Hz (適用中)", $"Manual override: {manHz:F1} Hz (active)"));
                 PitchInputBox.Text = manHz.ToString("0.0", CultureInfo.InvariantCulture);
             }
             else
@@ -54,7 +60,7 @@ public partial class PcmPitchDialog : Window
         else
         {
             ClearBtn.IsEnabled = false;
-            sb.Append("キャッシュ: 未登録");
+            sb.Append(AppLanguage.T("キャッシュ: 未登録", "Cache: none"));
         }
 
         SampleInfoText.Text = sb.ToString().TrimEnd();
@@ -64,13 +70,23 @@ public partial class PcmPitchDialog : Window
     {
         if (_voice.PcmCacheKey is null || _voice.PcmSampleKey is null || _voice.PcmSpeed <= 0.0)
         {
-            MessageBox.Show(this, "この PCM 音声はまだ識別されていないか、再生速度が不明です。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                this,
+                AppLanguage.T(
+                    "この PCM 音声はまだ識別されていないか、再生速度が不明です。",
+                    "This PCM sample has not been identified yet or its playback rate is unknown."),
+                Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (!PcmPitchService.TryParseNoteOrHz(PitchInputBox.Text, 440.0, out double refHz))
         {
-            MessageBox.Show(this, "音名（例: C4, A#3, Eb5）または周波数 Hz（16〜24000）を入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                this,
+                AppLanguage.T(
+                    "音名（例: C4, A#3, Eb5）または周波数 Hz（16〜24000）を入力してください。",
+                    "Enter a note name (e.g. C4, A#3, Eb5) or frequency in Hz (16–24000)."),
+                Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

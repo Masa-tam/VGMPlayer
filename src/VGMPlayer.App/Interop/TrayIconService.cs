@@ -31,6 +31,11 @@ public sealed class TrayIconService : IDisposable
     private readonly IntPtr _hIcon;
     private readonly bool _ownsIcon;
     private readonly ContextMenu _menu;
+    private MenuItem? _showItem;
+    private MenuItem? _playPauseItem;
+    private MenuItem? _prevItem;
+    private MenuItem? _nextItem;
+    private MenuItem? _exitItem;
     private bool _added;
     private bool _disposed;
 
@@ -63,32 +68,43 @@ public sealed class TrayIconService : IDisposable
         Shell_NotifyIconW(NimModify, ref data);
     }
 
+    public void RefreshLocalization()
+    {
+        if (_showItem is not null) _showItem.Header = VGMPlayer.Core.AppLanguage.T("表示 / 復元", "Show / Restore");
+        if (_playPauseItem is not null) _playPauseItem.Header = VGMPlayer.Core.AppLanguage.T("再生 / 一時停止", "Play / Pause");
+        if (_prevItem is not null) _prevItem.Header = VGMPlayer.Core.AppLanguage.T("前の曲", "Previous Track");
+        if (_nextItem is not null) _nextItem.Header = VGMPlayer.Core.AppLanguage.T("次の曲", "Next Track");
+        if (_exitItem is not null) _exitItem.Header = VGMPlayer.Core.AppLanguage.T("終了", "Exit");
+    }
+
     private ContextMenu BuildMenu()
     {
         var menu = new ContextMenu();
 
-        var show = new MenuItem { Header = "表示 / 復元" };
-        show.Click += (_, _) => ShowRequested?.Invoke();
+        _showItem = new MenuItem();
+        _showItem.Click += (_, _) => ShowRequested?.Invoke();
 
-        var playPause = new MenuItem { Header = "再生 / 一時停止" };
-        playPause.Click += (_, _) => PlayPauseRequested?.Invoke();
+        _playPauseItem = new MenuItem();
+        _playPauseItem.Click += (_, _) => PlayPauseRequested?.Invoke();
 
-        var prev = new MenuItem { Header = "前の曲" };
-        prev.Click += (_, _) => PreviousRequested?.Invoke();
+        _prevItem = new MenuItem();
+        _prevItem.Click += (_, _) => PreviousRequested?.Invoke();
 
-        var next = new MenuItem { Header = "次の曲" };
-        next.Click += (_, _) => NextRequested?.Invoke();
+        _nextItem = new MenuItem();
+        _nextItem.Click += (_, _) => NextRequested?.Invoke();
 
-        var exit = new MenuItem { Header = "終了" };
-        exit.Click += (_, _) => ExitRequested?.Invoke();
+        _exitItem = new MenuItem();
+        _exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
-        menu.Items.Add(show);
+        RefreshLocalization();
+
+        menu.Items.Add(_showItem);
         menu.Items.Add(new Separator());
-        menu.Items.Add(playPause);
-        menu.Items.Add(prev);
-        menu.Items.Add(next);
+        menu.Items.Add(_playPauseItem);
+        menu.Items.Add(_prevItem);
+        menu.Items.Add(_nextItem);
         menu.Items.Add(new Separator());
-        menu.Items.Add(exit);
+        menu.Items.Add(_exitItem);
         return menu;
     }
 

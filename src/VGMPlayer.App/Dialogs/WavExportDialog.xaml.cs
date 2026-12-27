@@ -71,7 +71,7 @@ public partial class WavExportDialog : Window
     {
         var dlg = new SaveFileDialog
         {
-            Filter = "WAV ファイル (*.wav)|*.wav",
+            Filter = AppLanguage.T("WAV ファイル (*.wav)|*.wav", "WAV Files (*.wav)|*.wav"),
             FileName = Path.GetFileName(OutputPathBox.Text),
         };
         if (dlg.ShowDialog(this) == true)
@@ -83,13 +83,13 @@ public partial class WavExportDialog : Window
         string outPath = OutputPathBox.Text.Trim();
         if (string.IsNullOrEmpty(outPath))
         {
-            MessageBox.Show(this, "出力先ファイルパスを指定してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, AppLanguage.T("出力先ファイルパスを指定してください。", "Please specify an output file path."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (_settings.LoopMode == LoopModeSetting.Unbounded)
         {
-            MessageBox.Show(this, "無期限ループ設定の曲は WAV 出力できません。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -113,31 +113,31 @@ public partial class WavExportDialog : Window
         _cts = new CancellationTokenSource();
         _running = true;
         ExportBtn.IsEnabled = false;
-        CancelBtn.Content = "キャンセル";
-        StatusText.Text = "出力中...";
+        CancelBtn.Content = AppLanguage.T("キャンセル", "Cancel");
+        StatusText.Text = AppLanguage.T("出力中...", "Exporting...");
         ExportProgress.Value = 0;
 
         var progress = new Progress<double>(v =>
         {
             ExportProgress.Value = v;
-            StatusText.Text = $"出力中... {v * 100:F0}%";
+            StatusText.Text = AppLanguage.T($"出力中... {v * 100:F0}%", $"Exporting... {v * 100:F0}%");
         });
 
         try
         {
             await Task.Run(() => WavExporter.Export(_settings, opts, progress, _cts.Token));
-            StatusText.Text = "出力が完了しました。";
-            MessageBox.Show(this, $"WAV 出力が完了しました:\n{outPath}", Title, MessageBoxButton.OK, MessageBoxImage.Information);
+            StatusText.Text = AppLanguage.T("出力が完了しました。", "Export completed.");
+            MessageBox.Show(this, AppLanguage.T($"WAV 出力が完了しました:\n{outPath}", $"WAV export completed:\n{outPath}"), Title, MessageBoxButton.OK, MessageBoxImage.Information);
             DialogResult = true;
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "キャンセルしました。";
+            StatusText.Text = AppLanguage.T("キャンセルしました。", "Canceled.");
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"エラー: {ex.Message}";
-            MessageBox.Show(this, $"WAV 出力に失敗しました:\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText.Text = AppLanguage.T($"エラー: {ex.Message}", $"Error: {ex.Message}");
+            MessageBox.Show(this, AppLanguage.T($"WAV 出力に失敗しました:\n{ex.Message}", $"WAV export failed:\n{ex.Message}"), Title, MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -145,7 +145,7 @@ public partial class WavExportDialog : Window
             _cts?.Dispose();
             _cts = null;
             ExportBtn.IsEnabled = true;
-            CancelBtn.Content = "閉じる";
+            CancelBtn.Content = AppLanguage.T("閉じる", "Close");
         }
     }
 

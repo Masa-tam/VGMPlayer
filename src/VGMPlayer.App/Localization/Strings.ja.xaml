@@ -1,0 +1,196 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+    <!-- Common -->
+    <sys:String x:Key="Str_Common_Ok">OK</sys:String>
+    <sys:String x:Key="Str_Common_Cancel">キャンセル</sys:String>
+    <sys:String x:Key="Str_Common_Save">保存</sys:String>
+    <sys:String x:Key="Str_Common_Close">閉じる</sys:String>
+    <sys:String x:Key="Str_Common_Apply">適用</sys:String>
+    <sys:String x:Key="Str_Common_Clear">クリア</sys:String>
+    <sys:String x:Key="Str_Common_Browse">参照...</sys:String>
+    <sys:String x:Key="Str_Common_Delete">削除</sys:String>
+    <sys:String x:Key="Str_Common_Rename">名前変更</sys:String>
+    <sys:String x:Key="Str_Common_Reset">既定値に戻す</sys:String>
+
+    <!-- MainWindow Toolbar -->
+    <sys:String x:Key="Str_Main_AddFiles">＋ ファイル</sys:String>
+    <sys:String x:Key="Str_Main_AddFilesTip">VGM/VGZ ファイルを追加</sys:String>
+    <sys:String x:Key="Str_Main_AddFolder">＋ フォルダ</sys:String>
+    <sys:String x:Key="Str_Main_AddFolderTip">フォルダを再帰的にスキャンして追加</sys:String>
+    <sys:String x:Key="Str_Main_SearchTip">曲名 / ゲーム / 作曲者 / 注記 / パスで検索</sys:String>
+    <sys:String x:Key="Str_Main_ChipFilter">チップ絞り込み</sys:String>
+    <sys:String x:Key="Str_Main_ClearChipFilterTip">チップフィルタを解除</sys:String>
+    <sys:String x:Key="Str_Main_FilterAll">すべて表示</sys:String>
+    <sys:String x:Key="Str_Main_FilterWarn">警告あり</sys:String>
+    <sys:String x:Key="Str_Main_FilterOpna">OPNA 対象</sys:String>
+    <sys:String x:Key="Str_Main_FilterUnanalyzed">未解析のみ</sys:String>
+    <sys:String x:Key="Str_Main_FilterMissing">リンク切れ</sys:String>
+    <sys:String x:Key="Str_Main_RefreshLibrary">ライブラリ更新</sys:String>
+    <sys:String x:Key="Str_Main_RefreshLibraryTip">登録済みファイルの更新・リンク切れ復帰を検査し、メタデータと未解析 LUFS を同期</sys:String>
+    <sys:String x:Key="Str_Main_ExportWav">WAV出力</sys:String>
+    <sys:String x:Key="Str_Main_Settings">設定</sys:String>
+    <sys:String x:Key="Str_Main_ThemeTip">ダーク/ライトテーマ切替</sys:String>
+
+    <!-- MainWindow Left Pane -->
+    <sys:String x:Key="Str_Main_AllTracks">すべての曲</sys:String>
+    <sys:String x:Key="Str_Main_Playlists">プレイリスト</sys:String>
+    <sys:String x:Key="Str_Main_NewPlaylistTip">新規プレイリスト作成</sys:String>
+    <sys:String x:Key="Str_Main_ImportM3u">M3U 取込</sys:String>
+    <sys:String x:Key="Str_Main_ExportM3u">M3U 出力</sys:String>
+    <sys:String x:Key="Str_Main_PlaylistHint">※ プレイリストへ D&amp;D で登録＋追加</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_NewPlaylist">新規プレイリスト</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_RenamePlaylist">名前を変更</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_DuplicatePlaylist">複製</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ImportM3u">M3U/M3U8 インポート...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExportM3u">M3U/M3U8 エクスポート...</sys:String>
+
+    <!-- MainWindow Track List -->
+    <sys:String x:Key="Str_Main_Col_Title">曲名</sys:String>
+    <sys:String x:Key="Str_Main_Col_Game">ゲーム</sys:String>
+    <sys:String x:Key="Str_Main_Col_Author">作曲者</sys:String>
+    <sys:String x:Key="Str_Main_Col_Chips">使用チップ</sys:String>
+    <sys:String x:Key="Str_Main_Col_Duration">時間</sys:String>
+    <sys:String x:Key="Str_Main_Col_Status">状態</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_Play">再生</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_AddToPlaylist">プレイリストに追加</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_RemoveFromPlaylist">プレイリストから削除</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_TrackOverride">曲別設定 / 詳細 / 警告...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_Reanalyze">LUFS を再解析</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExportWav">WAV 出力...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_DeleteFromLibrary">ライブラリから削除（登録解除のみ）</sys:String>
+
+    <!-- MainWindow Right Pane Tabs -->
+    <sys:String x:Key="Str_Main_Tab_Visualizer">ビジュアライザー</sys:String>
+    <sys:String x:Key="Str_Main_Tab_ChipMixer">チップミキサー</sys:String>
+    <sys:String x:Key="Str_Main_Tab_Eq">15バンド EQ</sys:String>
+    <sys:String x:Key="Str_Main_Stopped">再生停止中</sys:String>
+
+    <!-- Chip Mixer -->
+    <sys:String x:Key="Str_Mixer_Wave">波形</sys:String>
+    <sys:String x:Key="Str_Mixer_WaveTip">チップ別ミニオシロスコープの表示 ON/OFF</sys:String>
+    <sys:String x:Key="Str_Mixer_Keyboard">鍵盤</sys:String>
+    <sys:String x:Key="Str_Mixer_KeyboardTip">リアルタイム鍵盤（発音ノート）表示 ON/OFF</sys:String>
+    <sys:String x:Key="Str_Mixer_TapTip">メーター・波形の取得ポイントを切替（AFTER: 制御後 / BEFORE: 制御前）</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearMs">M/S解除</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearMsTip">全チップおよびチャンネルの Mute / Solo を解除</sys:String>
+    <sys:String x:Key="Str_Mixer_ResetAll">全リセット</sys:String>
+    <sys:String x:Key="Str_Mixer_ResetAllTip">全チップの Gain / Mute / Solo とチャンネル制御をリセット</sys:String>
+    <sys:String x:Key="Str_Mixer_SaveBalance">この曲のバランスを保存</sys:String>
+    <sys:String x:Key="Str_Mixer_SaveBalanceTip">現在のチップ別 Gain / Mute / Solo をこの曲の個別設定として保存</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearBalance">保存解除</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearBalanceTip">この曲に保存されたチップバランスを解除</sys:String>
+
+    <!-- EQ -->
+    <sys:String x:Key="Str_Eq_Flat">フラット</sys:String>
+    <sys:String x:Key="Str_Eq_SaveNew">新規保存</sys:String>
+    <sys:String x:Key="Str_Eq_Overwrite">上書き</sys:String>
+    <sys:String x:Key="Str_Eq_AutoPreamp">自動ヘッドルーム調整</sys:String>
+    <sys:String x:Key="Str_Eq_Preamp">プリアンプ</sys:String>
+
+    <!-- Transport & Status Bar -->
+    <sys:String x:Key="Str_Trans_PrevTip">前の曲</sys:String>
+    <sys:String x:Key="Str_Trans_PlayPauseTip">再生 / 一時停止</sys:String>
+    <sys:String x:Key="Str_Trans_StopTip">停止</sys:String>
+    <sys:String x:Key="Str_Trans_NextTip">次の曲</sys:String>
+    <sys:String x:Key="Str_Trans_RepeatTip">再生モード切替</sys:String>
+    <sys:String x:Key="Str_Trans_LufsTip">ラウドネス正規化 ON/OFF</sys:String>
+    <sys:String x:Key="Str_Trans_LoudnessModeTip">ラウドネス調整単位を切替（曲単位 / プレイリスト単位）</sys:String>
+    <sys:String x:Key="Str_Trans_MuteTip">ミュート</sys:String>
+    <sys:String x:Key="Str_Status_ParseModeTip">既定の解析モードを Compat / Strict で切替</sys:String>
+    <sys:String x:Key="Str_Status_Ready">準備完了（VGM / VGZ ファイルまたはフォルダをドラッグ＆ドロップして登録できます）</sys:String>
+
+    <!-- SettingsDialog -->
+    <sys:String x:Key="Str_Set_Title">設定</sys:String>
+    <sys:String x:Key="Str_Set_Tab_AudioUi">オーディオ / UI</sys:String>
+    <sys:String x:Key="Str_Set_Tab_Banks">外部音色 / ROM</sys:String>
+    <sys:String x:Key="Str_Set_Tab_Cores">音源コア選択</sys:String>
+    <sys:String x:Key="Str_Set_OutputDevice">出力デバイス</sys:String>
+    <sys:String x:Key="Str_Set_SampleRate">サンプルレート (Hz)</sys:String>
+    <sys:String x:Key="Str_Set_Latency">バッファサイズ / 遅延 (ms)</sys:String>
+    <sys:String x:Key="Str_Set_Theme">テーマ</sys:String>
+    <sys:String x:Key="Str_Set_ThemeDark">ダーク</sys:String>
+    <sys:String x:Key="Str_Set_ThemeLight">ライト</sys:String>
+    <sys:String x:Key="Str_Set_Language">表示言語</sys:String>
+    <sys:String x:Key="Str_Set_LangAuto">自動（OS の表示言語に追従）</sys:String>
+    <sys:String x:Key="Str_Set_MinToTray">「×」ボタンで終了せずタスクトレイに格納する</sys:String>
+    <sys:String x:Key="Str_Set_PlaybackDefaults">再生 / ループ既定値</sys:String>
+    <sys:String x:Key="Str_Set_LoopMode">ループモード</sys:String>
+    <sys:String x:Key="Str_Set_LoopAuto">AUTO (ヘッダー準拠)</sys:String>
+    <sys:String x:Key="Str_Set_LoopRepeats">回数指定</sys:String>
+    <sys:String x:Key="Str_Set_LoopUnbounded">無期限 (∞)</sys:String>
+    <sys:String x:Key="Str_Set_ExtraRepeats">追加ループ回数</sys:String>
+    <sys:String x:Key="Str_Set_FadeSec">フェード秒数</sys:String>
+    <sys:String x:Key="Str_Set_ParseMode">解析モード（既定）</sys:String>
+    <sys:String x:Key="Str_Set_ParseCompat">Compat（互換モード・推奨）</sys:String>
+    <sys:String x:Key="Str_Set_ParseStrict">Strict（厳密モード）</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessHeader">ラウドネス正規化</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessEnable">ラウドネス正規化を有効にする</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessScope">調整単位</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessTrack">曲単位（曲ごとに目標 LUFS へ揃える）</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessPlaylist">プレイリスト単位（プレイリスト全体の音量を揃え曲間バランスを維持）</sys:String>
+    <sys:String x:Key="Str_Set_TargetLufs">目標 LUFS (既定 -18.0)</sys:String>
+    <sys:String x:Key="Str_Set_MaxBoost">最大ブースト上限 dB (既定 +12.0)</sys:String>
+    <sys:String x:Key="Str_Set_BanksNote">※ 空欄の場合は内蔵 MIT 音色（YM2413 / VRC7）を使用します。OPNA リズム ROM は YM2608 を含む曲に、YMF278B (OPL4) 波形 ROM は内蔵 ROM (0x84) を含まない YMF278B 曲に適用されます（曲内 ROM がある場合は自動的に曲内 ROM を優先）。</sys:String>
+    <sys:String x:Key="Str_Set_OpnaRhythm">YM2608 (OPNA) リズム ROM (8,192 バイト)</sys:String>
+    <sys:String x:Key="Str_Set_Opl4Rom">YMF278B (OPL4) 波形 ROM (2 MiB / 2,097,152 バイト)</sys:String>
+    <sys:String x:Key="Str_Set_VerifyCrc">CRC32 を照合する (16進):</sys:String>
+    <sys:String x:Key="Str_Set_OpllBank">YM2413 一体音色バンク (144 バイト、旋律・リズム個別指定と排他)</sys:String>
+    <sys:String x:Key="Str_Set_OpllMelody">YM2413 旋律音色 (120 バイト)</sys:String>
+    <sys:String x:Key="Str_Set_OpllRhythm">YM2413 リズム音色 (24 バイト)</sys:String>
+    <sys:String x:Key="Str_Set_Vrc7Melody">VRC7 旋律音色 (120 バイト)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyMode">旋律テーブル検査モード (melody_mode)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyRef">0: リファレンス CRC 検査 (既定)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyCustom">1: 任意カスタム 120 バイト旋律</sys:String>
+    <sys:String x:Key="Str_Set_CoresNote">複数標準コアが登録されているチップについて、既定で使用するコアを指定できます。</sys:String>
+
+    <!-- TrackOverrideDialog -->
+    <sys:String x:Key="Str_Ov_Title">楽曲別設定 / 詳細</sys:String>
+    <sys:String x:Key="Str_Ov_Tab_Playback">再生 / LUFS / ループ</sys:String>
+    <sys:String x:Key="Str_Ov_Tab_Info">チップ / 警告 / メタ情報</sys:String>
+    <sys:String x:Key="Str_Ov_Note">空欄または「既定を使用」のままにするとアプリ全体設定が使われます。</sys:String>
+    <sys:String x:Key="Str_Ov_UseDefault">既定を使用</sys:String>
+    <sys:String x:Key="Str_Ov_TargetLufs">目標 LUFS (個別上書き)</sys:String>
+    <sys:String x:Key="Str_Ov_ParseMode">解析モード</sys:String>
+    <sys:String x:Key="Str_Ov_ParseCompat">Compat（互換）</sys:String>
+    <sys:String x:Key="Str_Ov_ParseStrict">Strict（厳密）</sys:String>
+    <sys:String x:Key="Str_Ov_BanksHeader">外部音色 / ROM（個別上書き）</sys:String>
+    <sys:String x:Key="Str_Ov_OpnaRhythm">OPNA リズム ROM (8,192 B)</sys:String>
+    <sys:String x:Key="Str_Ov_Opl4Rom">YMF278B (OPL4) 波形 ROM (2 MiB)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllBank">YM2413 一体バンク (144 B)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllMelody">YM2413 旋律 (120 B)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllRhythm">YM2413 リズム (24 B)</sys:String>
+    <sys:String x:Key="Str_Ov_Vrc7Melody">VRC7 旋律 (120 B)</sys:String>
+    <sys:String x:Key="Str_Ov_MelodyRef">0: リファレンス CRC 検査</sys:String>
+    <sys:String x:Key="Str_Ov_MelodyCustom">1: 任意カスタム旋律</sys:String>
+    <sys:String x:Key="Str_Ov_ChipsHeader">使用チップとコア</sys:String>
+    <sys:String x:Key="Str_Ov_WarningsHeader">解析警告 / 診断</sys:String>
+
+    <!-- ChipFilterDialog -->
+    <sys:String x:Key="Str_Chip_Title">使用チップで絞り込み</sys:String>
+    <sys:String x:Key="Str_Chip_And">AND（すべて含む）</sys:String>
+    <sys:String x:Key="Str_Chip_Or">OR（いずれか含む）</sys:String>
+    <sys:String x:Key="Str_Chip_DualOnly">デュアル構成 (×2) のみ</sys:String>
+
+    <!-- PcmPitchDialog -->
+    <sys:String x:Key="Str_Pcm_Title">PCM 基準音程の手動補正</sys:String>
+    <sys:String x:Key="Str_Pcm_Prompt">現在の再生速度で聞こえる基準音名（例: C4, A#3, Eb5）または周波数 Hz（例: 440）:</sys:String>
+    <sys:String x:Key="Str_Pcm_Hint">※ 同一の PCM 素材を使用する他の曲・他の再生速度でも自動で再利用されます。</sys:String>
+    <sys:String x:Key="Str_Pcm_Clear">手動補正を解除</sys:String>
+
+    <!-- TextPromptDialog -->
+    <sys:String x:Key="Str_Prompt_Title">入力</sys:String>
+
+    <!-- WavExportDialog -->
+    <sys:String x:Key="Str_Wav_Title">WAV ファイル出力（単曲）</sys:String>
+    <sys:String x:Key="Str_Wav_OutputFile">出力先ファイル</sys:String>
+    <sys:String x:Key="Str_Wav_Format">フォーマット</sys:String>
+    <sys:String x:Key="Str_Wav_S16">16-bit 整数 PCM (S16)</sys:String>
+    <sys:String x:Key="Str_Wav_F32">32-bit float PCM (F32)</sys:String>
+    <sys:String x:Key="Str_Wav_ApplyDsp">DSP 処理（ラウドネス補正 / 15バンドEQ / 音量 / リミッター）を反映する</sys:String>
+    <sys:String x:Key="Str_Wav_ApplyChips">現在のチップ別 Gain / Mute / Solo 設定を反映する</sys:String>
+    <sys:String x:Key="Str_Wav_Idle">待機中</sys:String>
+    <sys:String x:Key="Str_Wav_Start">出力開始</sys:String>
+
+</ResourceDictionary>

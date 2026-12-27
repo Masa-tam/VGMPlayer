@@ -2041,4 +2041,71 @@ public sealed class VgmPlayerTests : IDisposable
         data.CopyTo(vgm, 0xC0);
         return vgm;
     }
+
+    [Fact]
+    public void AppLanguage_ResolvesAutoOverrideAndLocalizesModels()
+    {
+        var jaCulture = System.Globalization.CultureInfo.GetCultureInfo("ja-JP");
+        var enCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        var frCulture = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+
+        Assert.Equal("ja", AppLanguage.ResolveLanguageCode("Auto", null, jaCulture));
+        Assert.Equal("en", AppLanguage.ResolveLanguageCode("Auto", null, enCulture));
+        Assert.Equal("en", AppLanguage.ResolveLanguageCode("Auto", null, frCulture));
+        Assert.Equal("en", AppLanguage.ResolveLanguageCode("en", null, jaCulture));
+        Assert.Equal("ja", AppLanguage.ResolveLanguageCode("ja", null, enCulture));
+        Assert.Equal("en", AppLanguage.ResolveLanguageCode("ja", "en", jaCulture));
+        Assert.Equal("ja", AppLanguage.ResolveLanguageCode("en", "ja", enCulture));
+
+        string prev = AppLanguage.CurrentCode;
+        try
+        {
+            var track = new TrackRecord
+            {
+                Path = @"C:\nonexistent\test_missing_track.vgm",
+                TitleJp = "日本語タイトル",
+                TitleEn = "English Title",
+                GameJp = "日本語ゲーム",
+                GameEn = "English Game",
+                AuthorJp = "作曲者",
+                AuthorEn = "Composer",
+                WarningCount = 2,
+                Status = "Ok",
+            };
+
+            AppLanguage.SetLanguage("ja");
+            Assert.Equal("日本語タイトル", track.DisplayTitle);
+            Assert.Equal("日本語ゲーム", track.DisplayGame);
+            Assert.Equal("作曲者", track.DisplayAuthor);
+            Assert.Equal("未解析", track.LufsText);
+            Assert.Equal("欠損", track.StatusBadge);
+
+            AppLanguage.SetLanguage("en");
+            Assert.Equal("English Title", track.DisplayTitle);
+            Assert.Equal("English Game", track.DisplayGame);
+            Assert.Equal("Composer", track.DisplayAuthor);
+            Assert.Equal("Pending", track.LufsText);
+            Assert.Equal("Missing", track.StatusBadge);
+
+            string existingFile = Path.Combine(_tempDir, "lang_ok.vgm");
+            File.WriteAllBytes(existingFile, [0]);
+            var warnTrack = new TrackRecord { Path = existingFile, WarningCount = 3, Status = "Ok" };
+            Assert.Equal("Warn(3)", warnTrack.StatusBadge);
+            AppLanguage.SetLanguage("ja");
+            Assert.Equal("警告(3)", warnTrack.StatusBadge);
+        }
+        finally
+        {
+            AppLanguage.SetLanguage(prev);
+        }
+
+        // Settings persistence
+        using var db = new VgmDatabase(Path.Combine(_tempDir, "lang_settings.db"));
+        var defaults = db.LoadSettings();
+        Assert.Equal("Auto", defaults.UiLanguage);
+        defaults.UiLanguage = "en";
+        Assert.Equal("en", defaults.Clone().UiLanguage);
+        db.SaveSettings(defaults);
+        Assert.Equal("en", db.LoadSettings().UiLanguage);
+    }
 }

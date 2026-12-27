@@ -1,8 +1,8 @@
 <Window x:Class="VGMPlayer.App.Dialogs.PcmPitchDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PCM 基準音程の手動補正"
-        Width="440" Height="270"
+        Title="{DynamicResource Str_Pcm_Title}"
+        Width="470" Height="285"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource BgBrush}"
@@ -23,16 +23,16 @@
         </Border>
 
         <StackPanel Grid.Row="2">
-            <TextBlock Text="現在の再生速度で聞こえる基準音名（例: C4, A#3, Eb5）または周波数 Hz（例: 440）:" FontSize="11.5" Margin="0,0,0,4" />
+            <TextBlock Text="{DynamicResource Str_Pcm_Prompt}" TextWrapping="Wrap" FontSize="11.5" Margin="0,0,0,4" />
             <TextBox x:Name="PitchInputBox" Padding="8,5" FontSize="12.5" />
-            <TextBlock Text="※ 同一の PCM 素材を使用する他の曲・他の再生速度でも自動で再利用されます。" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,5,0,0" />
+            <TextBlock Text="{DynamicResource Str_Pcm_Hint}" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,5,0,0" />
         </StackPanel>
 
         <DockPanel Grid.Row="4" Margin="0,14,0,0">
-            <Button x:Name="ClearBtn" Content="手動補正を解除" DockPanel.Dock="Left" Padding="10,4" Click="Clear_Click" />
+            <Button x:Name="ClearBtn" Content="{DynamicResource Str_Pcm_Clear}" DockPanel.Dock="Left" Padding="10,4" Click="Clear_Click" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="適用" Width="82" IsDefault="True" Margin="0,0,8,0" Click="Apply_Click" />
-                <Button Content="キャンセル" Width="82" IsCancel="True" />
+                <Button Content="{DynamicResource Str_Common_Apply}" Width="82" IsDefault="True" Margin="0,0,8,0" Click="Apply_Click" />
+                <Button Content="{DynamicResource Str_Common_Cancel}" Width="82" IsCancel="True" />
             </StackPanel>
         </DockPanel>
     </Grid>

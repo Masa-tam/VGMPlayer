@@ -19,7 +19,7 @@ public sealed class WasapiAudioOutput : IAudioOutput
     {
         var list = new List<AudioDeviceInfo>
         {
-            new(string.Empty, "既定の再生デバイス", true)
+            new(string.Empty, AppLanguage.T("既定の再生デバイス", "Default Playback Device"), true)
         };
 
         try
@@ -41,7 +41,7 @@ public sealed class WasapiAudioOutput : IAudioOutput
                 using (dev)
                 {
                     bool isDef = string.Equals(dev.ID, defaultId, StringComparison.Ordinal);
-                    list.Add(new AudioDeviceInfo(dev.ID, isDef ? $"{dev.FriendlyName} (既定)" : dev.FriendlyName, false));
+                    list.Add(new AudioDeviceInfo(dev.ID, isDef ? $"{dev.FriendlyName} {AppLanguage.T("(既定)", "(Default)")}" : dev.FriendlyName, false));
                 }
             }
         }

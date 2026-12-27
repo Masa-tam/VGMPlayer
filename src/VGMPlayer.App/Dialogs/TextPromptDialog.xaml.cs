@@ -1,4 +1,5 @@
 using System.Windows;
+using VGMPlayer.Core;
 
 namespace VGMPlayer.App.Dialogs;
 
@@ -23,7 +24,7 @@ public partial class TextPromptDialog : Window
     {
         if (string.IsNullOrWhiteSpace(InputBox.Text))
         {
-            MessageBox.Show(this, "値を入力してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, AppLanguage.T("値を入力してください。", "Please enter a value."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         DialogResult = true;

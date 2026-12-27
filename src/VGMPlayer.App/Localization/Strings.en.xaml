@@ -1,0 +1,196 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+    <!-- Common -->
+    <sys:String x:Key="Str_Common_Ok">OK</sys:String>
+    <sys:String x:Key="Str_Common_Cancel">Cancel</sys:String>
+    <sys:String x:Key="Str_Common_Save">Save</sys:String>
+    <sys:String x:Key="Str_Common_Close">Close</sys:String>
+    <sys:String x:Key="Str_Common_Apply">Apply</sys:String>
+    <sys:String x:Key="Str_Common_Clear">Clear</sys:String>
+    <sys:String x:Key="Str_Common_Browse">Browse...</sys:String>
+    <sys:String x:Key="Str_Common_Delete">Delete</sys:String>
+    <sys:String x:Key="Str_Common_Rename">Rename</sys:String>
+    <sys:String x:Key="Str_Common_Reset">Reset Defaults</sys:String>
+
+    <!-- MainWindow Toolbar -->
+    <sys:String x:Key="Str_Main_AddFiles">+ Files</sys:String>
+    <sys:String x:Key="Str_Main_AddFilesTip">Add VGM/VGZ files</sys:String>
+    <sys:String x:Key="Str_Main_AddFolder">+ Folder</sys:String>
+    <sys:String x:Key="Str_Main_AddFolderTip">Recursively scan and add a folder</sys:String>
+    <sys:String x:Key="Str_Main_SearchTip">Search by title / game / author / notes / path</sys:String>
+    <sys:String x:Key="Str_Main_ChipFilter">Chip Filter</sys:String>
+    <sys:String x:Key="Str_Main_ClearChipFilterTip">Clear chip filter</sys:String>
+    <sys:String x:Key="Str_Main_FilterAll">All Tracks</sys:String>
+    <sys:String x:Key="Str_Main_FilterWarn">Warnings</sys:String>
+    <sys:String x:Key="Str_Main_FilterOpna">OPNA Tracks</sys:String>
+    <sys:String x:Key="Str_Main_FilterUnanalyzed">Unanalyzed Only</sys:String>
+    <sys:String x:Key="Str_Main_FilterMissing">Missing Files</sys:String>
+    <sys:String x:Key="Str_Main_RefreshLibrary">Refresh</sys:String>
+    <sys:String x:Key="Str_Main_RefreshLibraryTip">Check registered files for changes/recovery and sync metadata and pending LUFS caches</sys:String>
+    <sys:String x:Key="Str_Main_ExportWav">Export WAV</sys:String>
+    <sys:String x:Key="Str_Main_Settings">Settings</sys:String>
+    <sys:String x:Key="Str_Main_ThemeTip">Toggle Dark/Light theme</sys:String>
+
+    <!-- MainWindow Left Pane -->
+    <sys:String x:Key="Str_Main_AllTracks">All Tracks</sys:String>
+    <sys:String x:Key="Str_Main_Playlists">Playlists</sys:String>
+    <sys:String x:Key="Str_Main_NewPlaylistTip">Create a new playlist</sys:String>
+    <sys:String x:Key="Str_Main_ImportM3u">Import M3U</sys:String>
+    <sys:String x:Key="Str_Main_ExportM3u">Export M3U</sys:String>
+    <sys:String x:Key="Str_Main_PlaylistHint">* Drag &amp; drop onto a playlist to register &amp; add</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_NewPlaylist">New Playlist</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_RenamePlaylist">Rename</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_DuplicatePlaylist">Duplicate</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ImportM3u">Import M3U/M3U8...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExportM3u">Export M3U/M3U8...</sys:String>
+
+    <!-- MainWindow Track List -->
+    <sys:String x:Key="Str_Main_Col_Title">Title</sys:String>
+    <sys:String x:Key="Str_Main_Col_Game">Game</sys:String>
+    <sys:String x:Key="Str_Main_Col_Author">Author</sys:String>
+    <sys:String x:Key="Str_Main_Col_Chips">Chips</sys:String>
+    <sys:String x:Key="Str_Main_Col_Duration">Time</sys:String>
+    <sys:String x:Key="Str_Main_Col_Status">Status</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_Play">Play</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_AddToPlaylist">Add to Playlist</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_RemoveFromPlaylist">Remove from Playlist</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_TrackOverride">Track Settings / Details / Warnings...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_Reanalyze">Re-analyze LUFS</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExportWav">Export WAV...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_DeleteFromLibrary">Remove from Library (keep files)</sys:String>
+
+    <!-- MainWindow Right Pane Tabs -->
+    <sys:String x:Key="Str_Main_Tab_Visualizer">Visualizer</sys:String>
+    <sys:String x:Key="Str_Main_Tab_ChipMixer">Chip Mixer</sys:String>
+    <sys:String x:Key="Str_Main_Tab_Eq">15-Band EQ</sys:String>
+    <sys:String x:Key="Str_Main_Stopped">Stopped</sys:String>
+
+    <!-- Chip Mixer -->
+    <sys:String x:Key="Str_Mixer_Wave">Wave</sys:String>
+    <sys:String x:Key="Str_Mixer_WaveTip">Toggle per-chip mini oscilloscope</sys:String>
+    <sys:String x:Key="Str_Mixer_Keyboard">Keys</sys:String>
+    <sys:String x:Key="Str_Mixer_KeyboardTip">Toggle real-time piano keyboard (active notes)</sys:String>
+    <sys:String x:Key="Str_Mixer_TapTip">Switch meter/scope tap point (AFTER: post-control / BEFORE: pre-control)</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearMs">Clear M/S</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearMsTip">Clear Mute / Solo on all chips and voices</sys:String>
+    <sys:String x:Key="Str_Mixer_ResetAll">Reset All</sys:String>
+    <sys:String x:Key="Str_Mixer_ResetAllTip">Reset Gain / Mute / Solo on all chips and voices</sys:String>
+    <sys:String x:Key="Str_Mixer_SaveBalance">Save Track Balance</sys:String>
+    <sys:String x:Key="Str_Mixer_SaveBalanceTip">Save current per-chip Gain / Mute / Solo for this track</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearBalance">Clear Saved</sys:String>
+    <sys:String x:Key="Str_Mixer_ClearBalanceTip">Remove saved chip balance for this track</sys:String>
+
+    <!-- EQ -->
+    <sys:String x:Key="Str_Eq_Flat">Flat</sys:String>
+    <sys:String x:Key="Str_Eq_SaveNew">Save New</sys:String>
+    <sys:String x:Key="Str_Eq_Overwrite">Overwrite</sys:String>
+    <sys:String x:Key="Str_Eq_AutoPreamp">Auto Headroom</sys:String>
+    <sys:String x:Key="Str_Eq_Preamp">Preamp</sys:String>
+
+    <!-- Transport & Status Bar -->
+    <sys:String x:Key="Str_Trans_PrevTip">Previous Track</sys:String>
+    <sys:String x:Key="Str_Trans_PlayPauseTip">Play / Pause</sys:String>
+    <sys:String x:Key="Str_Trans_StopTip">Stop</sys:String>
+    <sys:String x:Key="Str_Trans_NextTip">Next Track</sys:String>
+    <sys:String x:Key="Str_Trans_RepeatTip">Cycle Repeat Mode</sys:String>
+    <sys:String x:Key="Str_Trans_LufsTip">Toggle Loudness Normalization</sys:String>
+    <sys:String x:Key="Str_Trans_LoudnessModeTip">Switch Loudness Scope (Track / Playlist)</sys:String>
+    <sys:String x:Key="Str_Trans_MuteTip">Mute</sys:String>
+    <sys:String x:Key="Str_Status_ParseModeTip">Toggle default parse mode (Compat / Strict)</sys:String>
+    <sys:String x:Key="Str_Status_Ready">Ready (drag &amp; drop VGM / VGZ files or folders to register)</sys:String>
+
+    <!-- SettingsDialog -->
+    <sys:String x:Key="Str_Set_Title">Settings</sys:String>
+    <sys:String x:Key="Str_Set_Tab_AudioUi">Audio / UI</sys:String>
+    <sys:String x:Key="Str_Set_Tab_Banks">External Banks / ROM</sys:String>
+    <sys:String x:Key="Str_Set_Tab_Cores">Sound Cores</sys:String>
+    <sys:String x:Key="Str_Set_OutputDevice">Output Device</sys:String>
+    <sys:String x:Key="Str_Set_SampleRate">Sample Rate (Hz)</sys:String>
+    <sys:String x:Key="Str_Set_Latency">Buffer Size / Latency (ms)</sys:String>
+    <sys:String x:Key="Str_Set_Theme">Theme</sys:String>
+    <sys:String x:Key="Str_Set_ThemeDark">Dark</sys:String>
+    <sys:String x:Key="Str_Set_ThemeLight">Light</sys:String>
+    <sys:String x:Key="Str_Set_Language">Display Language</sys:String>
+    <sys:String x:Key="Str_Set_LangAuto">Auto (Follow OS UI Language)</sys:String>
+    <sys:String x:Key="Str_Set_MinToTray">Minimize to system tray when closing window</sys:String>
+    <sys:String x:Key="Str_Set_PlaybackDefaults">Playback / Loop Defaults</sys:String>
+    <sys:String x:Key="Str_Set_LoopMode">Loop Mode</sys:String>
+    <sys:String x:Key="Str_Set_LoopAuto">AUTO (Header)</sys:String>
+    <sys:String x:Key="Str_Set_LoopRepeats">Repeat Count</sys:String>
+    <sys:String x:Key="Str_Set_LoopUnbounded">Unbounded (∞)</sys:String>
+    <sys:String x:Key="Str_Set_ExtraRepeats">Extra Loops</sys:String>
+    <sys:String x:Key="Str_Set_FadeSec">Fade (sec)</sys:String>
+    <sys:String x:Key="Str_Set_ParseMode">Default Parse Mode</sys:String>
+    <sys:String x:Key="Str_Set_ParseCompat">Compat (Recommended)</sys:String>
+    <sys:String x:Key="Str_Set_ParseStrict">Strict</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessHeader">Loudness Normalization</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessEnable">Enable loudness normalization</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessScope">Normalization Scope</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessTrack">Track (normalize each track to target LUFS)</sys:String>
+    <sys:String x:Key="Str_Set_LoudnessPlaylist">Playlist (preserve relative track balance within playlist)</sys:String>
+    <sys:String x:Key="Str_Set_TargetLufs">Target LUFS (default -18.0)</sys:String>
+    <sys:String x:Key="Str_Set_MaxBoost">Max Boost dB (default +12.0)</sys:String>
+    <sys:String x:Key="Str_Set_BanksNote">* Leave blank to use built-in MIT instruments (YM2413 / VRC7). OPNA rhythm ROM applies to YM2608 tracks. YMF278B (OPL4) wave ROM applies to YMF278B tracks without an embedded 0x84 ROM (embedded ROMs are automatically preserved).</sys:String>
+    <sys:String x:Key="Str_Set_OpnaRhythm">YM2608 (OPNA) Rhythm ROM (8,192 bytes)</sys:String>
+    <sys:String x:Key="Str_Set_Opl4Rom">YMF278B (OPL4) Wave ROM (2 MiB / 2,097,152 bytes)</sys:String>
+    <sys:String x:Key="Str_Set_VerifyCrc">Verify CRC32 (hex):</sys:String>
+    <sys:String x:Key="Str_Set_OpllBank">YM2413 Combined Bank (144 bytes, exclusive with melody/rhythm)</sys:String>
+    <sys:String x:Key="Str_Set_OpllMelody">YM2413 Melody Bank (120 bytes)</sys:String>
+    <sys:String x:Key="Str_Set_OpllRhythm">YM2413 Rhythm Bank (24 bytes)</sys:String>
+    <sys:String x:Key="Str_Set_Vrc7Melody">VRC7 Melody Bank (120 bytes)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyMode">Melody Table Mode (melody_mode)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyRef">0: Reference CRC check (default)</sys:String>
+    <sys:String x:Key="Str_Set_MelodyCustom">1: Custom 120-byte melody</sys:String>
+    <sys:String x:Key="Str_Set_CoresNote">Select the default core for chips with multiple registered standard cores.</sys:String>
+
+    <!-- TrackOverrideDialog -->
+    <sys:String x:Key="Str_Ov_Title">Track Settings / Details</sys:String>
+    <sys:String x:Key="Str_Ov_Tab_Playback">Playback / LUFS / Loop</sys:String>
+    <sys:String x:Key="Str_Ov_Tab_Info">Chips / Warnings / Meta</sys:String>
+    <sys:String x:Key="Str_Ov_Note">Leave blank or set to "Use Default" to inherit global app settings.</sys:String>
+    <sys:String x:Key="Str_Ov_UseDefault">Use Default</sys:String>
+    <sys:String x:Key="Str_Ov_TargetLufs">Target LUFS (override)</sys:String>
+    <sys:String x:Key="Str_Ov_ParseMode">Parse Mode</sys:String>
+    <sys:String x:Key="Str_Ov_ParseCompat">Compat</sys:String>
+    <sys:String x:Key="Str_Ov_ParseStrict">Strict</sys:String>
+    <sys:String x:Key="Str_Ov_BanksHeader">External Banks / ROM (override)</sys:String>
+    <sys:String x:Key="Str_Ov_OpnaRhythm">OPNA Rhythm ROM (8,192 B)</sys:String>
+    <sys:String x:Key="Str_Ov_Opl4Rom">YMF278B (OPL4) Wave ROM (2 MiB)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllBank">YM2413 Combined Bank (144 B)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllMelody">YM2413 Melody (120 B)</sys:String>
+    <sys:String x:Key="Str_Ov_OpllRhythm">YM2413 Rhythm (24 B)</sys:String>
+    <sys:String x:Key="Str_Ov_Vrc7Melody">VRC7 Melody (120 B)</sys:String>
+    <sys:String x:Key="Str_Ov_MelodyRef">0: Reference CRC check</sys:String>
+    <sys:String x:Key="Str_Ov_MelodyCustom">1: Custom melody</sys:String>
+    <sys:String x:Key="Str_Ov_ChipsHeader">Chips and Cores</sys:String>
+    <sys:String x:Key="Str_Ov_WarningsHeader">Warnings / Diagnostics</sys:String>
+
+    <!-- ChipFilterDialog -->
+    <sys:String x:Key="Str_Chip_Title">Filter by Chips</sys:String>
+    <sys:String x:Key="Str_Chip_And">AND (match all)</sys:String>
+    <sys:String x:Key="Str_Chip_Or">OR (match any)</sys:String>
+    <sys:String x:Key="Str_Chip_DualOnly">Dual-chip (×2) only</sys:String>
+
+    <!-- PcmPitchDialog -->
+    <sys:String x:Key="Str_Pcm_Title">PCM Reference Pitch Override</sys:String>
+    <sys:String x:Key="Str_Pcm_Prompt">Reference note (e.g. C4, A#3, Eb5) or frequency in Hz (e.g. 440) at the current playback speed:</sys:String>
+    <sys:String x:Key="Str_Pcm_Hint">* Automatically reused for other tracks and playback speeds sharing the same PCM sample.</sys:String>
+    <sys:String x:Key="Str_Pcm_Clear">Clear Override</sys:String>
+
+    <!-- TextPromptDialog -->
+    <sys:String x:Key="Str_Prompt_Title">Input</sys:String>
+
+    <!-- WavExportDialog -->
+    <sys:String x:Key="Str_Wav_Title">Export WAV (Single Track)</sys:String>
+    <sys:String x:Key="Str_Wav_OutputFile">Output File</sys:String>
+    <sys:String x:Key="Str_Wav_Format">Format</sys:String>
+    <sys:String x:Key="Str_Wav_S16">16-bit integer PCM (S16)</sys:String>
+    <sys:String x:Key="Str_Wav_F32">32-bit float PCM (F32)</sys:String>
+    <sys:String x:Key="Str_Wav_ApplyDsp">Apply DSP (Loudness / 15-Band EQ / Volume / Limiter)</sys:String>
+    <sys:String x:Key="Str_Wav_ApplyChips">Apply current per-chip Gain / Mute / Solo</sys:String>
+    <sys:String x:Key="Str_Wav_Idle">Idle</sys:String>
+    <sys:String x:Key="Str_Wav_Start">Start Export</sys:String>
+
+</ResourceDictionary>

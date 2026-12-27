@@ -1,9 +1,12 @@
 # VGMPlayer
 
+[English](#english)
+
 `libvgmplay` v1.1.0（`vgmplay.dll`, Player C ABI 1.4）を使用した Windows 10/11 x64 向け GUI VGM / VGZ プレイヤーです。
 
 ## 主な機能
 
+- **多言語 UI（日本語 / 英語）**: 起動時に OS の表示言語（`CurrentUICulture`）を自動判定して日本語 / 英語を切り替えます。設定画面からも「自動 / 日本語 / English」を選択可能です。
 - **VGM / VGZ ライブラリ管理**: 元パス参照（コピーなし）、D&D・ファイル/フォルダ再帰登録、ライブラリ更新（変更・欠損・復帰同期）、GD3 検索、全 48 チップ + variant（AND / OR）・デュアル構成フィルタ、警告/OPNA/未解析/リンク切れ絞り込み
 - **プレイリスト管理**: 複数プレイリスト、重複登録可、D&D による登録＋追加および並び替え、`.m3u` / `.m3u8` インポート・エクスポート（UTF-8 / 相対パス優先）
 - **音量管理（ラウドネス）**: ITU-R BS.1770-4 / EBU R128 準拠の自動事前解析・キャッシュ（進捗バー・現在解析曲表示、手動再解析／ファイル追加の優先キュー、曲単位 / プレイリスト単位切替可、全チップのコアバージョン込みで自動再解析・破損修復・途中終了後再開対応、目標既定 `-18.0 LUFS`、曲単位オーバーライド可、最大ブースト `+12.0 dB`）、`-1.0 dBTP` True Peak リミッター
@@ -15,9 +18,9 @@
 ## プロジェクト構成
 
 - `src/VGMPlayer.Native`: `libvgmplay` Player C ABI 1.4 P/Invoke バインディング・安全ラッパー（`volume` / `pitch` / `pcm` / `peaks` / `open_with_opl4_rom`）
-- `src/VGMPlayer.Core`: 再生エンジン、リングバッファ、LUFS / EQ / リミッター / FFT、WAV 出力、M3U
+- `src/VGMPlayer.Core`: 再生エンジン、言語設定サービス、リングバッファ、LUFS / EQ / リミッター / FFT、WAV 出力、M3U
 - `src/VGMPlayer.Data`: SQLite データベース、ライブラリスキャナー、バックグラウンド LUFS 解析ワーカー
-- `src/VGMPlayer.App`: WPF GUI（`VGMPlayer.exe`）
+- `src/VGMPlayer.App`: WPF GUI（`VGMPlayer.exe`、日英リソース辞書 `Localization/Strings.*.xaml`）
 - `tests/VGMPlayer.Tests`: 単体・統合テスト
 - `native/libvgmplay.lock.json`: `libvgmplay` の取得元 URL・バージョン・SHA-256 マニフェスト
 - `scripts/fetch-libvgmplay.ps1`: `libvgmplay` ランタイム取得・SHA-256 検証スクリプト
@@ -39,10 +42,78 @@ dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x6
 dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 --no-restore
 ```
 
-Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書（`THIRD_PARTY/libvgmplay/*`）のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。GitHub Releases（`v*` タグ）では GitHub Actions がこれらを自動同梱した ZIP と SHA-256 を生成します。
+Release 公開時は単一ファイル公開（フレームワーク依存 / `win-x64`）として構成されており、マネージド DLL は `VGMPlayer.exe` に統合され、ネイティブ DLL（`vgmplay.dll`・`libSkiaSharp.dll`・`e_sqlite3.dll`）とライセンス文書（`LICENSE`・`THIRD_PARTY_NOTICES.md`・`THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`）のみが `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/` に外部配置されます。GitHub Releases（`v*` タグ）では GitHub Actions がこれらを自動同梱した ZIP と SHA-256 を生成します。
+
+## デバッグビルドでの英語表記確認
+
+Debug ビルド（`#if DEBUG`）では、保存設定を書き換えずに英語 / 日本語表示を検証できる以下の仕組みを備えています。
+
+- **ツールバーの切替ボタン**: 右上に表示される `DBG: EN` / `DBG: JA` ボタンで、起動中の UI を即時切り替え可能（Release ビルドでは非表示）。
+- **コマンドライン引数**: `VGMPlayer.exe --lang=en`（または `--lang en` / `/lang:en` / `--lang=ja`）
+- **環境変数**: `VGMPLAYER_LANG=en`（または `ja`）
 
 ## 動作要件・ライセンス
 
 - Windows 10 22H2+ / 11 x64、.NET 10、Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）
 - VGMPlayer 本体は **MIT License**（[LICENSE](LICENSE)）で公開しています。
-- 依存ライブラリ（`libvgmplay` / `NAudio` / `Microsoft.Data.Sqlite` / `SkiaSharp` / `SQLitePCLRaw`）のライセンスおよび第三者通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。配布アーカイブには `LICENSE`・`THIRD_PARTY_NOTICES.md` および `THIRD_PARTY/libvgmplay/*`・`THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt` が同梱されます。
+- 依存ライブラリ（`libvgmplay` / `NAudio` / `Microsoft.Data.Sqlite` / `SkiaSharp` / `SQLitePCLRaw`）のライセンスおよび第三者通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+
+---
+
+## English
+
+A Windows 10/11 x64 GUI VGM / VGZ player powered by `libvgmplay` v1.1.0 (`vgmplay.dll`, Player C ABI 1.4).
+
+### Key Features
+
+- **Bilingual UI (Japanese / English)**: Automatically selects Japanese or English on startup based on the OS UI culture (`CurrentUICulture`), with an `Auto / 日本語 / English` override in Settings.
+- **VGM / VGZ Library Management**: In-place path references (no file copying), drag & drop and recursive folder import, library refresh (change/missing/recovery sync), GD3 search, 48-chip + variant filtering (AND / OR) and dual-chip filter, plus warnings / OPNA / unanalyzed / missing filters.
+- **Playlist Management**: Multiple playlists, duplicate entries allowed, drag & drop import/add and reordering, `.m3u` / `.m3u8` import/export (UTF-8, relative paths preferred).
+- **Loudness Normalization**: Automatic background ITU-R BS.1770-4 / EBU R128 analysis and caching (progress bar and current track readout, priority queue for manual re-analysis and file additions, global Track / Playlist scope toggle, automatic invalidation on sound core version updates, corrupt cache repair and shutdown resume, default `-18.0 LUFS` target with per-track override, `+12.0 dB` max boost), plus `-1.0 dBTP` True Peak limiter.
+- **15-Band Graphic EQ**: ISO 2/3-octave (`25 Hz – 16 kHz`, `±12 dB`), manual preamp with automatic headroom compensation, and preset management.
+- **Visualizers & Chip Control**: SkiaSharp stereo peak meter, FFT spectrum analyzer, real-time waveform, LUFS readout, per-chip oscilloscope and peak-hold/dB meter, real-time piano keyboard, `BEFORE`/`AFTER` tap toggle, register/DAC activity LEDs, 25-core Voice note/cents/PAN monitor (4 cores with per-voice Mute/Solo), **Voice Peak metering (49/51 cores, lazily enabled only while the channel expander is open)**, C140 / MultiPCM sample pitch estimation with persistent cache and manual override (RF5C68/164 rate/position readout), per-track saved chip balance and one-click reset.
+- **Loops, Fade & External Banks / ROM**: `AUTO` (VGM header `0x7E`/`0x7F`) / fixed repeat / unbounded loops, loop-wrap fade-out, `compat` (default) / `strict` toggle, OPNA rhythm ROM (optional CRC32 check), YMF278B (OPL4) external 2 MiB wave ROM (optional CRC32 check; embedded `0x84` ROMs are automatically preserved), YM2413/VRC7 external banks, and standard core selection.
+- **Utilities**: Single-track WAV export (S16/F32, optional DSP and per-chip controls, custom RIFF WAV writer), WASAPI output device/latency/sample-rate settings, dark/light themes, global media keys, and system tray support.
+
+### Project Structure
+
+- `src/VGMPlayer.Native`: `libvgmplay` Player C ABI 1.4 P/Invoke bindings and safe wrappers (`volume` / `pitch` / `pcm` / `peaks` / `open_with_opl4_rom`)
+- `src/VGMPlayer.Core`: Playback engine, language service, ring buffer, LUFS / EQ / limiter / FFT, WAV writer, M3U codec
+- `src/VGMPlayer.Data`: SQLite database, library scanner, background LUFS analysis worker
+- `src/VGMPlayer.App`: WPF GUI (`VGMPlayer.exe`, bilingual dictionaries under `Localization/Strings.*.xaml`)
+- `tests/VGMPlayer.Tests`: Unit and integration tests
+- `native/libvgmplay.lock.json`: Pinned `libvgmplay` release version, URL, and SHA-256 manifest
+- `scripts/fetch-libvgmplay.ps1`: `libvgmplay` download and SHA-256 verification script
+
+### Build & Run
+
+`vgmplay.dll` and its extracted license notices are not tracked in Git. Fetch them into `native/win-x64/` before building (SHA-256 verified):
+
+```powershell
+# 1. Fetch and verify the pinned libvgmplay runtime
+powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1
+# (Or install from an already-extracted local folder)
+# powershell -ExecutionPolicy Bypass -File scripts/fetch-libvgmplay.ps1 -LocalDir .\runtime
+
+# 2. Build, test, and publish
+dotnet restore VGMPlayer.sln
+dotnet build VGMPlayer.sln -c Debug --no-restore
+dotnet test tests/VGMPlayer.Tests/VGMPlayer.Tests.csproj -c Debug -p:Platform=x64 --no-build
+dotnet publish src/VGMPlayer.App/VGMPlayer.App.csproj -c Release -p:PublishProfile=win-x64 --no-restore
+```
+
+Release builds produce a framework-dependent single-file `VGMPlayer.exe` (`win-x64`) alongside native libraries (`vgmplay.dll`, `libSkiaSharp.dll`, `e_sqlite3.dll`) and license notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY/libvgmplay/*`, `THIRD_PARTY/SkiaSharp/THIRD-PARTY-NOTICES.txt`) under `src/VGMPlayer.App/bin/Release/net10.0-windows/win-x64/publish/`. GitHub Actions packages these with a `.sha256` checksum on `v*` tag releases.
+
+### Testing English UI in Debug Builds
+
+Debug builds (`#if DEBUG`) include temporary overrides that do not alter saved settings:
+
+- **Toolbar button**: `DBG: EN` / `DBG: JA` in the top-right toolbar toggles the live UI immediately (hidden in Release builds).
+- **Command-line flag**: `VGMPlayer.exe --lang=en` (also `--lang en`, `/lang:en`, `--lang=ja`)
+- **Environment variable**: `VGMPLAYER_LANG=en` (or `ja`)
+
+### Requirements & License
+
+- Windows 10 22H2+ / 11 x64, .NET 10, Microsoft Visual C++ 2015–2022 Redistributable (x64)
+- VGMPlayer is licensed under the **MIT License** ([LICENSE](LICENSE)).
+- Third-party dependency licenses and notices (`libvgmplay`, `NAudio`, `Microsoft.Data.Sqlite`, `SkiaSharp`, `SQLitePCLRaw`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

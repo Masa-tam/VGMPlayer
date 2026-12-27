@@ -162,7 +162,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         if (barRight < barLeft + 40f)
             barRight = right;
 
-        canvas.DrawText("レベルメーター (L / R) & ラウドネス (最終出力)", left, rect.Top + 14f, titleFont, mutedPaint);
+        canvas.DrawText(AppLanguage.T("レベルメーター (L / R) & ラウドネス (最終出力)", "Level Meter (L / R) & Loudness (Master Output)"), left, rect.Top + 14f, titleFont, mutedPaint);
 
         float pL = snap?.MasterPeakLeftDb ?? -90f;
         float pR = snap?.MasterPeakRightDb ?? -90f;
@@ -236,7 +236,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         SKColor grid, SKPaint mutedPaint, SKFont labelFont, SKFont titleFont,
         SKColor accent, SKColor green, SKColor amber, SKColor red)
     {
-        canvas.DrawText("スペクトラムアナライザー (FFT / 対数軸)", rect.Left + 10f, rect.Top + 15f, titleFont, mutedPaint);
+        canvas.DrawText(AppLanguage.T("スペクトラムアナライザー (FFT / 対数軸)", "Spectrum Analyzer (FFT / Log Scale)"), rect.Left + 10f, rect.Top + 15f, titleFont, mutedPaint);
 
         var plot = new SKRect(rect.Left + 10f, rect.Top + 22f, rect.Right - 10f, rect.Bottom - 18f);
         if (plot.Width < 10 || plot.Height < 10)
@@ -299,7 +299,7 @@ public sealed class MasterVisualizerControl : SkiaBitmapControl
         SKColor grid, SKPaint mutedPaint, SKFont titleFont,
         SKColor leftColor, SKColor rightColor)
     {
-        canvas.DrawText("リアルタイム波形 (L: 青 / R: 琥珀)", rect.Left + 10f, rect.Top + 15f, titleFont, mutedPaint);
+        canvas.DrawText(AppLanguage.T("リアルタイム波形 (L: 青 / R: 琥珀)", "Real-Time Waveform (L: Blue / R: Amber)"), rect.Left + 10f, rect.Top + 15f, titleFont, mutedPaint);
 
         var plot = new SKRect(rect.Left + 10f, rect.Top + 22f, rect.Right - 10f, rect.Bottom - 8f);
         if (plot.Width < 10 || plot.Height < 10)

@@ -28,7 +28,7 @@ public static class WavExporter
         CancellationToken cancellationToken = default)
     {
         if (settings.LoopMode == LoopModeSetting.Unbounded)
-            throw new InvalidOperationException("無期限ループ設定の曲は WAV 出力できません。");
+            throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
 
         byte[] data = File.ReadAllBytes(settings.FilePath);
         var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
@@ -40,12 +40,12 @@ public static class WavExporter
         var info = player.GetInfo();
 
         if (info.LoopTicks > 0 && settings.LoopMode == LoopModeSetting.Unbounded)
-            throw new InvalidOperationException("無期限ループ設定の曲は WAV 出力できません。");
+            throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
 
         var adjustedSettings = settings with { SampleRate = export.SampleRate };
         var plan = LoopOptionsBuilder.Build(info, headerLoop, adjustedSettings, limits, defaults);
         if (plan.IsUnbounded)
-            throw new InvalidOperationException("無期限ループ設定の曲は WAV 出力できません。");
+            throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
 
         ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
         ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
@@ -213,7 +213,7 @@ public sealed class RiffWavWriter : IDisposable
         int totalSamples = frames * _channels;
         long bytesToAdd = (long)totalSamples * _bytesPerSample;
         if (_dataBytesWritten + bytesToAdd > uint.MaxValue - 36L)
-            throw new InvalidOperationException("WAV データサイズが RIFF 形式の上限（約 4 GiB）を超過しました。");
+            throw new InvalidOperationException(AppLanguage.T("WAV データサイズが RIFF 形式の上限（約 4 GiB）を超過しました。", "WAV data size exceeded the RIFF format limit (~4 GiB)."));
 
         int sampleOffset = 0;
         while (sampleOffset < totalSamples)

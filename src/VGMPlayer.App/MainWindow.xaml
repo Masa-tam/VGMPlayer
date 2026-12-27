@@ -23,30 +23,33 @@
         <Border Grid.Row="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,8">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                    <Button Content="＋ ファイル" Margin="0,0,6,0" Click="AddFiles_Click" ToolTip="VGM/VGZ ファイルを追加" />
-                    <Button Content="＋ フォルダ" Margin="0,0,10,0" Click="AddFolder_Click" ToolTip="フォルダを再帰的にスキャンして追加" />
+                    <Button Content="{DynamicResource Str_Main_AddFiles}" Margin="0,0,6,0" Click="AddFiles_Click" ToolTip="{DynamicResource Str_Main_AddFilesTip}" />
+                    <Button Content="{DynamicResource Str_Main_AddFolder}" Margin="0,0,10,0" Click="AddFolder_Click" ToolTip="{DynamicResource Str_Main_AddFolderTip}" />
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="RefreshLibraryBtn" Content="ライブラリ更新" Margin="8,0,6,0" Click="RefreshLibrary_Click"
-                            ToolTip="登録済みファイルの更新・リンク切れ復帰を検査し、メタデータと未解析 LUFS を同期" />
-                    <Button Content="WAV出力" Margin="0,0,6,0" Click="ExportWav_Click" />
-                    <Button Content="設定" Margin="0,0,6,0" Click="OpenSettings_Click" />
-                    <Button x:Name="ThemeToggleBtn" Content="☀ / ☾" Width="54" Click="ToggleTheme_Click" ToolTip="ダーク/ライトテーマ切替" />
+                    <Button x:Name="DebugLangToggleBtn" Content="DBG: EN" Margin="0,0,6,0" FontSize="10.5" Padding="7,2"
+                            Click="DebugToggleLanguage_Click" Visibility="Collapsed"
+                            ToolTip="Debug: Toggle UI Language (JA / EN)" />
+                    <Button x:Name="RefreshLibraryBtn" Content="{DynamicResource Str_Main_RefreshLibrary}" Margin="8,0,6,0" Click="RefreshLibrary_Click"
+                            ToolTip="{DynamicResource Str_Main_RefreshLibraryTip}" />
+                    <Button Content="{DynamicResource Str_Main_ExportWav}" Margin="0,0,6,0" Click="ExportWav_Click" />
+                    <Button Content="{DynamicResource Str_Main_Settings}" Margin="0,0,6,0" Click="OpenSettings_Click" />
+                    <Button x:Name="ThemeToggleBtn" Content="☀ / ☾" Width="54" Click="ToggleTheme_Click" ToolTip="{DynamicResource Str_Main_ThemeTip}" />
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBox x:Name="SearchBox" Width="260" Margin="0,0,8,0"
-                             ToolTip="曲名 / ゲーム / 作曲者 / 注記 / パスで検索"
+                    <TextBox x:Name="SearchBox" Width="250" Margin="0,0,8,0"
+                             ToolTip="{DynamicResource Str_Main_SearchTip}"
                              TextChanged="SearchBox_TextChanged" />
-                    <Button x:Name="ChipFilterBtn" Content="チップ絞り込み" Margin="0,0,6,0" Click="ChipFilter_Click" />
-                    <Button x:Name="ClearChipFilterBtn" Content="×" Width="28" Margin="0,0,8,0" Click="ClearChipFilter_Click" Visibility="Collapsed" ToolTip="チップフィルタを解除" />
-                    <ComboBox x:Name="StatusFilterCombo" Width="125" SelectionChanged="StatusFilterCombo_SelectionChanged">
-                        <ComboBoxItem Content="すべて表示" Tag="All" IsSelected="True" />
-                        <ComboBoxItem Content="警告あり" Tag="Warn" />
-                        <ComboBoxItem Content="OPNA 対象" Tag="Opna" />
-                        <ComboBoxItem Content="未解析のみ" Tag="Unanalyzed" />
-                        <ComboBoxItem Content="リンク切れ" Tag="Missing" />
+                    <Button x:Name="ChipFilterBtn" Content="{DynamicResource Str_Main_ChipFilter}" Margin="0,0,6,0" Click="ChipFilter_Click" />
+                    <Button x:Name="ClearChipFilterBtn" Content="×" Width="28" Margin="0,0,8,0" Click="ClearChipFilter_Click" Visibility="Collapsed" ToolTip="{DynamicResource Str_Main_ClearChipFilterTip}" />
+                    <ComboBox x:Name="StatusFilterCombo" Width="136" SelectionChanged="StatusFilterCombo_SelectionChanged">
+                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterAll}" Tag="All" IsSelected="True" />
+                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterWarn}" Tag="Warn" />
+                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterOpna}" Tag="Opna" />
+                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterUnanalyzed}" Tag="Unanalyzed" />
+                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterMissing}" Tag="Missing" />
                     </ComboBox>
                 </StackPanel>
             </DockPanel>
@@ -66,19 +69,19 @@
             <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="8,8,8,6">
-                        <Button x:Name="AllTracksBtn" Content="すべての曲" HorizontalAlignment="Stretch" Click="SelectAllTracks_Click" Margin="0,0,0,8" />
+                        <Button x:Name="AllTracksBtn" Content="{DynamicResource Str_Main_AllTracks}" HorizontalAlignment="Stretch" Click="SelectAllTracks_Click" Margin="0,0,0,8" />
                         <Grid>
-                            <TextBlock Text="プレイリスト" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                            <Button Content="＋" Width="28" Padding="0,2" HorizontalAlignment="Right" Click="CreatePlaylist_Click" ToolTip="新規プレイリスト作成" />
+                            <TextBlock Text="{DynamicResource Str_Main_Playlists}" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                            <Button Content="＋" Width="28" Padding="0,2" HorizontalAlignment="Right" Click="CreatePlaylist_Click" ToolTip="{DynamicResource Str_Main_NewPlaylistTip}" />
                         </Grid>
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Vertical" Margin="8,6,8,8">
                         <UniformGrid Columns="2" Margin="0,0,0,4">
-                            <Button Content="M3U 取込" FontSize="11" Margin="0,0,2,0" Click="ImportM3u_Click" />
-                            <Button Content="M3U 出力" FontSize="11" Margin="2,0,0,0" Click="ExportM3u_Click" />
+                            <Button Content="{DynamicResource Str_Main_ImportM3u}" FontSize="11" Margin="0,0,2,0" Click="ImportM3u_Click" />
+                            <Button Content="{DynamicResource Str_Main_ExportM3u}" FontSize="11" Margin="2,0,0,0" Click="ExportM3u_Click" />
                         </UniformGrid>
-                        <TextBlock Text="※ プレイリストへ D&amp;D で登録＋追加" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{DynamicResource Str_Main_PlaylistHint}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
 
                     <ListBox x:Name="PlaylistList" BorderThickness="0" Background="Transparent"
@@ -88,14 +91,14 @@
                              Drop="PlaylistList_Drop">
                         <ListBox.ContextMenu>
                             <ContextMenu>
-                                <MenuItem Header="新規プレイリスト" Click="CreatePlaylist_Click" />
-                                <MenuItem Header="名前を変更" Click="RenamePlaylist_Click" />
-                                <MenuItem Header="複製" Click="DuplicatePlaylist_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_NewPlaylist}" Click="CreatePlaylist_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_RenamePlaylist}" Click="RenamePlaylist_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_DuplicatePlaylist}" Click="DuplicatePlaylist_Click" />
                                 <Separator />
-                                <MenuItem Header="M3U/M3U8 インポート..." Click="ImportM3u_Click" />
-                                <MenuItem Header="M3U/M3U8 エクスポート..." Click="ExportM3u_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_ImportM3u}" Click="ImportM3u_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_ExportM3u}" Click="ExportM3u_Click" />
                                 <Separator />
-                                <MenuItem Header="削除" Click="DeletePlaylist_Click" />
+                                <MenuItem Header="{DynamicResource Str_Common_Delete}" Click="DeletePlaylist_Click" />
                             </ContextMenu>
                         </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>
@@ -121,8 +124,8 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,5">
                         <Grid>
-                            <TextBlock x:Name="ViewHeaderText" Text="すべての曲" FontWeight="SemiBold" />
-                            <TextBlock x:Name="TrackCountText" Text="0 曲" HorizontalAlignment="Right" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" />
+                            <TextBlock x:Name="ViewHeaderText" Text="{DynamicResource Str_Main_AllTracks}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="TrackCountText" Text="" HorizontalAlignment="Right" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" />
                         </Grid>
                     </Border>
 
@@ -140,25 +143,25 @@
                               Drop="TrackGrid_Drop">
                         <DataGrid.ContextMenu>
                             <ContextMenu>
-                                <MenuItem Header="再生" Click="PlaySelectedTrack_Click" />
-                                <MenuItem x:Name="AddToPlaylistMenu" Header="プレイリストに追加" />
-                                <MenuItem x:Name="RemoveFromPlaylistMenu" Header="プレイリストから削除" Click="RemoveFromPlaylist_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_Play}" Click="PlaySelectedTrack_Click" />
+                                <MenuItem x:Name="AddToPlaylistMenu" Header="{DynamicResource Str_Main_Ctx_AddToPlaylist}" />
+                                <MenuItem x:Name="RemoveFromPlaylistMenu" Header="{DynamicResource Str_Main_Ctx_RemoveFromPlaylist}" Click="RemoveFromPlaylist_Click" />
                                 <Separator />
-                                <MenuItem Header="曲別設定 / 詳細 / 警告..." Click="OpenTrackOverride_Click" />
-                                <MenuItem Header="LUFS を再解析" Click="ReanalyzeSelected_Click" />
-                                <MenuItem Header="WAV 出力..." Click="ExportWav_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_TrackOverride}" Click="OpenTrackOverride_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_Reanalyze}" Click="ReanalyzeSelected_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_ExportWav}" Click="ExportWav_Click" />
                                 <Separator />
-                                <MenuItem Header="ライブラリから削除（登録解除のみ）" Click="DeleteFromLibrary_Click" />
+                                <MenuItem Header="{DynamicResource Str_Main_Ctx_DeleteFromLibrary}" Click="DeleteFromLibrary_Click" />
                             </ContextMenu>
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="曲名" Binding="{Binding DisplayTitle}" Width="1.6*" MinWidth="120" />
-                            <DataGridTextColumn Header="ゲーム" Binding="{Binding DisplayGame}" Width="1.2*" MinWidth="100" />
-                            <DataGridTextColumn Header="作曲者" Binding="{Binding DisplayAuthor}" Width="0.9*" MinWidth="80" />
-                            <DataGridTextColumn Header="使用チップ" Binding="{Binding ChipsSummary}" Width="1.4*" MinWidth="110" />
-                            <DataGridTextColumn Header="時間" Binding="{Binding DurationText}" Width="72" />
-                            <DataGridTextColumn Header="LUFS" Binding="{Binding LufsText}" Width="62" />
-                            <DataGridTextColumn Header="状態" Binding="{Binding StatusBadge}" Width="70" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Title}" Binding="{Binding DisplayTitle}" Width="1.6*" MinWidth="120" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Game}" Binding="{Binding DisplayGame}" Width="1.2*" MinWidth="100" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Author}" Binding="{Binding DisplayAuthor}" Width="0.9*" MinWidth="80" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Chips}" Binding="{Binding ChipsSummary}" Width="1.4*" MinWidth="110" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Duration}" Binding="{Binding DurationText}" Width="72" />
+                            <DataGridTextColumn Header="LUFS" Binding="{Binding LufsText}" Width="68" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Status}" Binding="{Binding StatusBadge}" Width="74" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -170,11 +173,11 @@
             <Border Grid.Column="4" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,0,0">
                 <TabControl x:Name="RightPaneTabs" BorderThickness="0" SelectionChanged="RightPaneTabs_SelectionChanged">
                     <!-- Tab 1: Visualizer -->
-                    <TabItem Header="ビジュアライザー">
+                    <TabItem Header="{DynamicResource Str_Main_Tab_Visualizer}">
                         <DockPanel Background="{DynamicResource BgBrush}">
                             <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,8">
                                 <StackPanel>
-                                    <TextBlock x:Name="NowTitleText" Text="再生停止中" FontWeight="Bold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="NowTitleText" Text="{DynamicResource Str_Main_Stopped}" FontWeight="Bold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="NowSubText" Text="" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                     <TextBlock x:Name="NowGainInfoText" Text="" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" />
                                 </StackPanel>
@@ -184,38 +187,38 @@
                     </TabItem>
 
                     <!-- Tab 2: Chip Mixer -->
-                    <TabItem x:Name="ChipMixerTab" Header="チップミキサー">
+                    <TabItem x:Name="ChipMixerTab" Header="{DynamicResource Str_Main_Tab_ChipMixer}">
                         <DockPanel Background="{DynamicResource BgBrush}">
                             <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,5">
                                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                            <ToggleButton x:Name="ChipWaveToggle" Content="波形" Padding="8,2" FontSize="11" Margin="0,0,4,0"
-                                                          ToolTip="チップ別ミニオシロスコープの表示 ON/OFF"
+                                            <ToggleButton x:Name="ChipWaveToggle" Content="{DynamicResource Str_Mixer_Wave}" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                          ToolTip="{DynamicResource Str_Mixer_WaveTip}"
                                                           Checked="ChipWaveToggle_Changed" Unchecked="ChipWaveToggle_Changed" />
-                                            <ToggleButton x:Name="ChipKeyboardToggle" Content="鍵盤" Padding="8,2" FontSize="11" Margin="0,0,4,0"
-                                                          ToolTip="リアルタイム鍵盤（発音ノート）表示 ON/OFF"
+                                            <ToggleButton x:Name="ChipKeyboardToggle" Content="{DynamicResource Str_Mixer_Keyboard}" Padding="8,2" FontSize="11" Margin="0,0,4,0"
+                                                          ToolTip="{DynamicResource Str_Mixer_KeyboardTip}"
                                                           Checked="ChipKeyboardToggle_Changed" Unchecked="ChipKeyboardToggle_Changed" />
                                             <Button x:Name="ChipTapPointBtn" Content="AFTER" Padding="8,2" FontSize="11" Margin="0,0,4,0"
-                                                    ToolTip="メーター・波形の取得ポイントを切替（AFTER: 制御後 / BEFORE: 制御前）"
+                                                    ToolTip="{DynamicResource Str_Mixer_TapTip}"
                                                     Click="ChipTapPoint_Click" />
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <Button Content="M/S解除" Padding="7,2" FontSize="11" Margin="0,0,4,0"
-                                                    ToolTip="全チップおよびチャンネルの Mute / Solo を解除"
+                                            <Button Content="{DynamicResource Str_Mixer_ClearMs}" Padding="7,2" FontSize="11" Margin="0,0,4,0"
+                                                    ToolTip="{DynamicResource Str_Mixer_ClearMsTip}"
                                                     Click="ClearChipMuteSolo_Click" />
-                                            <Button Content="全リセット" Padding="7,2" FontSize="11"
-                                                    ToolTip="全チップの Gain / Mute / Solo とチャンネル制御をリセット"
+                                            <Button Content="{DynamicResource Str_Mixer_ResetAll}" Padding="7,2" FontSize="11"
+                                                    ToolTip="{DynamicResource Str_Mixer_ResetAllTip}"
                                                     Click="ResetChipMixer_Click" />
                                         </StackPanel>
                                     </DockPanel>
                                     <DockPanel>
                                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                            <Button x:Name="SaveChipBalanceBtn" Content="この曲のバランスを保存" Padding="7,2" FontSize="10.5" Margin="0,0,4,0"
-                                                    ToolTip="現在のチップ別 Gain / Mute / Solo をこの曲の個別設定として保存"
+                                            <Button x:Name="SaveChipBalanceBtn" Content="{DynamicResource Str_Mixer_SaveBalance}" Padding="7,2" FontSize="10.5" Margin="0,0,4,0"
+                                                    ToolTip="{DynamicResource Str_Mixer_SaveBalanceTip}"
                                                     Click="SaveChipBalance_Click" />
-                                            <Button x:Name="ClearChipBalanceBtn" Content="保存解除" Padding="7,2" FontSize="10.5"
-                                                    ToolTip="この曲に保存されたチップバランスを解除"
+                                            <Button x:Name="ClearChipBalanceBtn" Content="{DynamicResource Str_Mixer_ClearBalance}" Padding="7,2" FontSize="10.5"
+                                                    ToolTip="{DynamicResource Str_Mixer_ClearBalanceTip}"
                                                     Click="ClearChipBalance_Click" />
                                         </StackPanel>
                                         <TextBlock x:Name="ChipBalanceStatusText" FontSize="10.5" Foreground="{DynamicResource AccentBrush}"
@@ -230,35 +233,35 @@
                     </TabItem>
 
                     <!-- Tab 3: 15-Band EQ -->
-                    <TabItem Header="15バンド EQ">
+                    <TabItem Header="{DynamicResource Str_Main_Tab_Eq}">
                         <DockPanel Background="{DynamicResource BgBrush}" Margin="8">
                             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <DockPanel Margin="0,0,0,8">
                                     <ToggleButton x:Name="EqEnabledToggle" Content="EQ OFF" Width="76" DockPanel.Dock="Left"
                                                   Checked="EqEnabled_Changed" Unchecked="EqEnabled_Changed" />
-                                    <Button Content="フラット" DockPanel.Dock="Right" Width="72" Click="EqFlat_Click" />
+                                    <Button Content="{DynamicResource Str_Eq_Flat}" DockPanel.Dock="Right" Width="72" Click="EqFlat_Click" />
                                     <ComboBox x:Name="EqPresetCombo" Margin="8,0" DisplayMemberPath="Name"
                                               SelectionChanged="EqPresetCombo_SelectionChanged" />
                                 </DockPanel>
 
                                 <UniformGrid Columns="4" Margin="0,0,0,8">
-                                    <Button Content="新規保存" FontSize="11" Margin="0,0,2,0" Click="EqSaveNew_Click" />
-                                    <Button Content="上書き" FontSize="11" Margin="2,0" Click="EqOverwrite_Click" />
-                                    <Button Content="名前変更" FontSize="11" Margin="2,0" Click="EqRename_Click" />
-                                    <Button Content="削除" FontSize="11" Margin="2,0,0,0" Click="EqDelete_Click" />
+                                    <Button Content="{DynamicResource Str_Eq_SaveNew}" FontSize="11" Margin="0,0,2,0" Click="EqSaveNew_Click" />
+                                    <Button Content="{DynamicResource Str_Eq_Overwrite}" FontSize="11" Margin="2,0" Click="EqOverwrite_Click" />
+                                    <Button Content="{DynamicResource Str_Common_Rename}" FontSize="11" Margin="2,0" Click="EqRename_Click" />
+                                    <Button Content="{DynamicResource Str_Common_Delete}" FontSize="11" Margin="2,0,0,0" Click="EqDelete_Click" />
                                 </UniformGrid>
 
                                 <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,6">
                                     <StackPanel>
                                         <DockPanel>
-                                            <CheckBox x:Name="EqAutoPreampCheck" Content="自動ヘッドルーム調整" IsChecked="True"
+                                            <CheckBox x:Name="EqAutoPreampCheck" Content="{DynamicResource Str_Eq_AutoPreamp}" IsChecked="True"
                                                       Foreground="{DynamicResource TextBrush}"
                                                       Checked="EqPreamp_Changed" Unchecked="EqPreamp_Changed" />
-                                            <TextBlock x:Name="EqEffectivePreampText" Text="実効: 0.0 dB" HorizontalAlignment="Right"
+                                            <TextBlock x:Name="EqEffectivePreampText" Text="" HorizontalAlignment="Right"
                                                        FontSize="11" Foreground="{DynamicResource AccentBrush}" />
                                         </DockPanel>
                                         <DockPanel Margin="0,6,0,0">
-                                            <TextBlock Text="プリアンプ" FontSize="11" Width="64" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text="{DynamicResource Str_Eq_Preamp}" FontSize="11" Width="64" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
                                             <TextBlock x:Name="EqPreampValueText" Text="0.0 dB" Width="48" DockPanel.Dock="Right" TextAlignment="Right" FontSize="11" />
                                             <Slider x:Name="EqPreampSlider" Minimum="-12" Maximum="12" Value="0" TickFrequency="1"
                                                     VerticalAlignment="Center" ValueChanged="EqPreamp_Changed" />
@@ -289,11 +292,11 @@
 
                 <!-- Transport buttons -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
-                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="PrevTrack_Click" ToolTip="前の曲">
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="PrevTrack_Click" ToolTip="{DynamicResource Str_Trans_PrevTip}">
                         <Path Data="M 0,1 L 2,1 L 2,11 L 0,11 Z M 11,1 L 3,6 L 11,11 Z"
                               Fill="{DynamicResource TextBrush}" Width="12" Height="12" Stretch="Uniform" />
                     </Button>
-                    <Button x:Name="PlayPauseBtn" Width="42" Height="28" Padding="0" Margin="0,0,4,0" Click="PlayPause_Click" ToolTip="再生 / 一時停止">
+                    <Button x:Name="PlayPauseBtn" Width="42" Height="28" Padding="0" Margin="0,0,4,0" Click="PlayPause_Click" ToolTip="{DynamicResource Str_Trans_PlayPauseTip}">
                         <Grid Width="12" Height="12">
                             <Path x:Name="PlayIcon" Data="M 2,1 L 11,6 L 2,11 Z"
                                   Fill="{DynamicResource TextBrush}" Stretch="Uniform" />
@@ -301,15 +304,15 @@
                                   Fill="{DynamicResource TextBrush}" Stretch="Uniform" Visibility="Collapsed" />
                         </Grid>
                     </Button>
-                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="Stop_Click" ToolTip="停止">
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,4,0" Click="Stop_Click" ToolTip="{DynamicResource Str_Trans_StopTip}">
                         <Path Data="M 1.5,1.5 L 10.5,1.5 L 10.5,10.5 L 1.5,10.5 Z"
                               Fill="{DynamicResource TextBrush}" Width="11" Height="11" Stretch="Uniform" />
                     </Button>
-                    <Button Width="34" Height="28" Padding="0" Margin="0,0,8,0" Click="NextTrack_Click" ToolTip="次の曲">
+                    <Button Width="34" Height="28" Padding="0" Margin="0,0,8,0" Click="NextTrack_Click" ToolTip="{DynamicResource Str_Trans_NextTip}">
                         <Path Data="M 1,1 L 9,6 L 1,11 Z M 10,1 L 12,1 L 12,11 L 10,11 Z"
                               Fill="{DynamicResource TextBrush}" Width="12" Height="12" Stretch="Uniform" />
                     </Button>
-                    <Button x:Name="RepeatModeBtn" Content="順次" MinWidth="66" Height="28" Padding="8,2" FontSize="11.5" Click="CycleRepeatMode_Click" ToolTip="再生モード切替" />
+                    <Button x:Name="RepeatModeBtn" Content="" MinWidth="82" Height="28" Padding="8,2" FontSize="11.5" Click="CycleRepeatMode_Click" ToolTip="{DynamicResource Str_Trans_RepeatTip}" />
                 </StackPanel>
 
                 <!-- Seek bar -->
@@ -330,12 +333,12 @@
                 <!-- Loudness & Volume -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <ToggleButton x:Name="LoudnessToggle" Content="LUFS" Width="48" FontSize="11" Margin="0,0,4,0"
-                                  ToolTip="ラウドネス正規化 ON/OFF" Checked="LoudnessToggle_Changed" Unchecked="LoudnessToggle_Changed" />
-                    <Button x:Name="LoudnessModeBtn" Content="曲単位" MinWidth="56" Padding="6,2" FontSize="11" Margin="0,0,10,0"
+                                  ToolTip="{DynamicResource Str_Trans_LufsTip}" Checked="LoudnessToggle_Changed" Unchecked="LoudnessToggle_Changed" />
+                    <Button x:Name="LoudnessModeBtn" Content="" MinWidth="64" Padding="6,2" FontSize="11" Margin="0,0,10,0"
                             Click="ToggleLoudnessMode_Click"
-                            ToolTip="ラウドネス調整単位を切替（曲単位 / プレイリスト単位）" />
+                            ToolTip="{DynamicResource Str_Trans_LoudnessModeTip}" />
                     <ToggleButton x:Name="MuteBtn" Content="🔊" Width="34" Margin="0,0,6,0"
-                                  Checked="MuteBtn_Changed" Unchecked="MuteBtn_Changed" ToolTip="ミュート" />
+                                  Checked="MuteBtn_Changed" Unchecked="MuteBtn_Changed" ToolTip="{DynamicResource Str_Trans_MuteTip}" />
                     <Slider x:Name="VolumeSlider" Width="105" Minimum="0" Maximum="1.5" Value="0.85" VerticalAlignment="Center"
                             ValueChanged="VolumeSlider_ValueChanged" />
                     <TextBlock x:Name="VolumeText" Text="85%" Width="38" TextAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Margin="4,0,0,0" />
@@ -346,9 +349,9 @@
         <!-- Status Bar -->
         <Border Grid.Row="3" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,3">
             <DockPanel>
-                <Button x:Name="ParseModeStatusBtn" DockPanel.Dock="Right" Content="解析: Compat"
+                <Button x:Name="ParseModeStatusBtn" DockPanel.Dock="Right" Content=""
                         Padding="8,1" FontSize="10.5" Margin="8,0,0,0"
-                        ToolTip="既定の解析モードを Compat / Strict で切替"
+                        ToolTip="{DynamicResource Str_Status_ParseModeTip}"
                         Click="ToggleParseMode_Click" />
                 <StackPanel x:Name="AnalysisStatusPanel" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                     <TextBlock x:Name="AnalysisStatusText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
@@ -359,7 +362,7 @@
                                  BorderBrush="{DynamicResource BorderBrush}"
                                  BorderThickness="1" />
                 </StackPanel>
-                <TextBlock x:Name="StatusMessageText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Text="準備完了（VGM / VGZ ファイルまたはフォルダをドラッグ＆ドロップして登録できます）" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="StatusMessageText" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Text="{DynamicResource Str_Status_Ready}" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
     </Grid>

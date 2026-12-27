@@ -107,14 +107,20 @@ public partial class MainWindow : Window
 
         _isDark = !string.Equals(_settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
         App.ApplyTheme(_settings.Theme);
+        App.ApplyLanguage(AppLanguage.ResolveLanguageCode(_settings.UiLanguage, App.DebugLanguageOverride));
+        AppLanguage.Changed += OnLanguageChanged;
+#if DEBUG
+        DebugLangToggleBtn.Visibility = Visibility.Visible;
+        UpdateDebugLanguageButton();
+#endif
 
         _pcmPitchService = new PcmPitchService(_db);
         _engine = new PlaybackEngine(new WasapiAudioOutput(), _pcmPitchService);
         _engine.TrackEnded += () => Dispatcher.BeginInvoke(OnTrackEnded);
         _engine.ErrorOccurred += msg => Dispatcher.BeginInvoke(() =>
         {
-            StatusMessageText.Text = $"再生エラー: {msg}";
-            MessageBox.Show(this, msg, "再生エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusMessageText.Text = AppLanguage.T($"再生エラー: {msg}", $"Playback error: {msg}");
+            MessageBox.Show(this, msg, AppLanguage.T("再生エラー", "Playback Error"), MessageBoxButton.OK, MessageBoxImage.Error);
         });
 
         _analyzer = new AnalysisWorker(_db);
@@ -123,7 +129,7 @@ public partial class MainWindow : Window
         {
             _analysisFailedIds.Add(tid);
             _lastAnalysisError = msg;
-            StatusMessageText.Text = $"LUFS 解析失敗 (ID {tid}): {msg}";
+            StatusMessageText.Text = AppLanguage.T($"LUFS 解析失敗 (ID {tid}): {msg}", $"LUFS analysis failed (ID {tid}): {msg}");
         });
 
         TrackGrid.ItemsSource = _visibleTracks;
@@ -209,6 +215,7 @@ public partial class MainWindow : Window
     {
         _isClosing = true;
         _shutdownCts.Cancel();
+        AppLanguage.Changed -= OnLanguageChanged;
         bool cleanExit = true;
         try
         {
@@ -265,13 +272,56 @@ public partial class MainWindow : Window
         return _db.GetPlaylistLufs(playlistId.Value, _settings);
     }
 
+    private void UpdateDebugLanguageButton()
+    {
+#if DEBUG
+        DebugLangToggleBtn.Content = AppLanguage.IsJapanese ? "DBG: EN" : "DBG: JA";
+#endif
+    }
+
+    private void DebugToggleLanguage_Click(object sender, RoutedEventArgs e)
+    {
+#if DEBUG
+        App.ApplyLanguage(AppLanguage.IsJapanese ? "en" : "ja");
+#endif
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (_isClosing)
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnLanguageChanged);
+            return;
+        }
+
+        UpdateDebugLanguageButton();
+        UpdateLoudnessModeButton();
+        UpdateRepeatModeButton();
+        UpdateParseModeButton();
+        UpdateViewHeaderText();
+        UpdateChipFilterButtonUi();
+        TrackCountText.Text = AppLanguage.T($"{_visibleTracks.Count} 曲", $"{_visibleTracks.Count} tracks");
+        RebuildAddToPlaylistContextMenu();
+        _chipMixerSignature = string.Empty;
+        _trayIcon?.RefreshLocalization();
+        MasterVisualizer.InvalidateVisual();
+        TrackGrid.Items.Refresh();
+        StatusMessageText.Text = AppLanguage.T(
+            "準備完了（VGM / VGZ ファイルまたはフォルダをドラッグ＆ドロップして登録できます）",
+            "Ready (drag & drop VGM / VGZ files or folders to register)");
+    }
+
     private void UpdateLoudnessModeButton()
     {
         bool isPlaylist = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist;
-        LoudnessModeBtn.Content = isPlaylist ? "PL単位" : "曲単位";
+        LoudnessModeBtn.Content = isPlaylist
+            ? AppLanguage.T("PL単位", "Playlist")
+            : AppLanguage.T("曲単位", "Track");
         LoudnessModeBtn.ToolTip = isPlaylist
-            ? "ラウドネス調整単位: プレイリスト単位（クリックで曲単位へ切替）"
-            : "ラウドネス調整単位: 曲単位（クリックでプレイリスト単位へ切替）";
+            ? AppLanguage.T("ラウドネス調整単位: プレイリスト単位（クリックで曲単位へ切替）", "Loudness scope: Playlist (click to switch to Track)")
+            : AppLanguage.T("ラウドネス調整単位: 曲単位（クリックでプレイリスト単位へ切替）", "Loudness scope: Track (click to switch to Playlist)");
     }
 
     private void RefreshCurrentTrackLoudness()
@@ -294,18 +344,20 @@ public partial class MainWindow : Window
         if (_activePlaylistId.HasValue)
         {
             var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
-            string name = pl is not null ? $"プレイリスト: {pl.Name}" : "プレイリスト";
+            string name = pl is not null
+                ? AppLanguage.T($"プレイリスト: {pl.Name}", $"Playlist: {pl.Name}")
+                : AppLanguage.T("プレイリスト", "Playlist");
             var stats = _db.GetPlaylistLufsStats(_activePlaylistId.Value, _settings);
             if (stats.PlaylistLufs.HasValue)
             {
                 string countNote = stats.AnalyzedCount < stats.TotalCount
-                    ? $" ({stats.AnalyzedCount}/{stats.TotalCount} 解析済)"
+                    ? AppLanguage.T($" ({stats.AnalyzedCount}/{stats.TotalCount} 解析済)", $" ({stats.AnalyzedCount}/{stats.TotalCount} analyzed)")
                     : string.Empty;
                 ViewHeaderText.Text = $"{name}  [PL LUFS: {stats.PlaylistLufs.Value:F1}{countNote}]";
             }
             else if (stats.TotalCount > 0)
             {
-                ViewHeaderText.Text = $"{name}  [PL LUFS: 未解析]";
+                ViewHeaderText.Text = AppLanguage.T($"{name}  [PL LUFS: 未解析]", $"{name}  [PL LUFS: Pending]");
             }
             else
             {
@@ -315,7 +367,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            ViewHeaderText.Text = "すべての曲";
+            ViewHeaderText.Text = AppLanguage.T("すべての曲", "All Tracks");
             RemoveFromPlaylistMenu.IsEnabled = false;
         }
     }
@@ -329,15 +381,15 @@ public partial class MainWindow : Window
         UpdateLoudnessModeButton();
         RefreshCurrentTrackLoudness();
         StatusMessageText.Text = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist
-            ? "ラウドネス調整単位を「プレイリスト単位」に切り替えました（すべての曲ビューでは曲単位で適用）。"
-            : "ラウドネス調整単位を「曲単位」に切り替えました。";
+            ? AppLanguage.T("ラウドネス調整単位を「プレイリスト単位」に切り替えました（すべての曲ビューでは曲単位で適用）。", "Switched loudness normalization scope to Playlist (Track scope is used in All Tracks view).")
+            : AppLanguage.T("ラウドネス調整単位を「曲単位」に切り替えました。", "Switched loudness normalization scope to Track.");
     }
 
     private void UpdateParseModeButton()
     {
         ParseModeStatusBtn.Content = _settings.DefaultParseMode == VgmParseMode.Compat
-            ? "解析: Compat"
-            : "解析: Strict";
+            ? AppLanguage.T("解析: Compat", "Parse: Compat")
+            : AppLanguage.T("解析: Strict", "Parse: Strict");
     }
 
     private void ToggleParseMode_Click(object sender, RoutedEventArgs e)
@@ -352,8 +404,12 @@ public partial class MainWindow : Window
         _lastAnalysisError = null;
         int queued = EnqueueAllTracksNeedingAnalysis();
         StatusMessageText.Text = queued > 0
-            ? $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（{queued} 曲の LUFS を再解析中）。"
-            : $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。";
+            ? AppLanguage.T(
+                $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（{queued} 曲の LUFS を再解析中）。",
+                $"Switched default parse mode to {_settings.DefaultParseMode} (re-analyzing LUFS for {queued} tracks).")
+            : AppLanguage.T(
+                $"既定の解析モードを {_settings.DefaultParseMode} に切り替えました（次回再生・スキャンから適用）。",
+                $"Switched default parse mode to {_settings.DefaultParseMode} (applies to subsequent playback/scans).");
     }
 
     private void UiTimer_Tick(object? sender, EventArgs e)
@@ -367,7 +423,7 @@ public partial class MainWindow : Window
 
         if (snap.Status == PlaybackStatus.Stopped || string.IsNullOrEmpty(snap.CurrentFilePath))
         {
-            NowTitleText.Text = "再生停止中";
+            NowTitleText.Text = AppLanguage.T("再生停止中", "Stopped");
             NowSubText.Text = string.Empty;
             NowGainInfoText.Text = string.Empty;
         }
@@ -375,12 +431,14 @@ public partial class MainWindow : Window
         {
             NowTitleText.Text = snap.Title;
             NowSubText.Text = string.Join(" — ", new[] { snap.Game, snap.Author }.Where(s => !string.IsNullOrWhiteSpace(s)));
-            string fadeTag = snap.Fading ? " [フェードアウト中]" : string.Empty;
+            string fadeTag = snap.Fading ? AppLanguage.T(" [フェードアウト中]", " [Fading Out]") : string.Empty;
             string loopTag = snap.CompletedLoops > 0 ? $" [Loop {snap.CompletedLoops}]" : string.Empty;
             string lufsScope = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist && _playQueuePlaylistId.HasValue
                 ? "PL"
-                : "曲";
-            NowGainInfoText.Text = $"LUFS補正({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}";
+                : AppLanguage.T("曲", "Trk");
+            NowGainInfoText.Text = AppLanguage.T(
+                $"LUFS補正({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}",
+                $"LUFS Gain ({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQ Preamp: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}");
             _trayIcon?.UpdateTooltip($"VGMPlayer - {snap.Title}");
         }
 
@@ -408,7 +466,7 @@ public partial class MainWindow : Window
         }
 
         UpdateChipMixer(snap);
-        EqEffectivePreampText.Text = $"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB";
+        EqEffectivePreampText.Text = AppLanguage.T($"実効: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB", $"Eff: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB");
 
         var progress = _analyzer.GetProgressSnapshot();
         int failed = _analysisFailedIds.Count;
@@ -417,7 +475,7 @@ public partial class MainWindow : Window
             AnalysisProgressBar.Visibility = Visibility.Visible;
             int done = progress.CompletedCount + progress.FailedCount;
             int total = progress.TotalCount;
-            string failSuffix = failed > 0 ? $" / 失敗 {failed}" : string.Empty;
+            string failSuffix = failed > 0 ? AppLanguage.T($" / 失敗 {failed}", $" / fail {failed}") : string.Empty;
             if (total > 0)
             {
                 AnalysisProgressBar.IsIndeterminate = false;
@@ -426,19 +484,25 @@ public partial class MainWindow : Window
                 int pct = (int)Math.Floor(ratio * 100.0);
                 string shortLabel = TruncateLabel(progress.CurrentTrackLabel, 24);
                 string trackSuffix = !string.IsNullOrEmpty(shortLabel) ? $" — {shortLabel}" : string.Empty;
-                AnalysisStatusText.Text = $"LUFS 解析中 {done}/{total} ({pct}%){failSuffix}{trackSuffix}";
+                AnalysisStatusText.Text = AppLanguage.T(
+                    $"LUFS 解析中 {done}/{total} ({pct}%){failSuffix}{trackSuffix}",
+                    $"LUFS {done}/{total} ({pct}%){failSuffix}{trackSuffix}");
             }
             else
             {
                 AnalysisProgressBar.IsIndeterminate = true;
-                AnalysisStatusText.Text = $"LUFS 解析中 (残り {progress.PendingCount} 曲{failSuffix})";
+                AnalysisStatusText.Text = AppLanguage.T(
+                    $"LUFS 解析中 (残り {progress.PendingCount} 曲{failSuffix})",
+                    $"LUFS analyzing ({progress.PendingCount} left{failSuffix})");
             }
 
-            string tooltip = $"LUFS キャッシュ生成: {done} / {total} 曲完了 (残り {progress.PendingCount} 曲)";
+            string tooltip = AppLanguage.T(
+                $"LUFS キャッシュ生成: {done} / {total} 曲完了 (残り {progress.PendingCount} 曲)",
+                $"LUFS cache generation: {done} / {total} done ({progress.PendingCount} remaining)");
             if (!string.IsNullOrWhiteSpace(progress.CurrentTrackLabel))
-                tooltip += $"\n解析中: {progress.CurrentTrackLabel}";
+                tooltip += AppLanguage.T($"\n解析中: {progress.CurrentTrackLabel}", $"\nAnalyzing: {progress.CurrentTrackLabel}");
             if (failed > 0 && !string.IsNullOrWhiteSpace(_lastAnalysisError))
-                tooltip += $"\n直近エラー: {_lastAnalysisError}";
+                tooltip += AppLanguage.T($"\n直近エラー: {_lastAnalysisError}", $"\nLast error: {_lastAnalysisError}");
             AnalysisStatusPanel.ToolTip = tooltip;
         }
         else
@@ -448,7 +512,7 @@ public partial class MainWindow : Window
             AnalysisProgressBar.Value = 0;
             if (failed > 0)
             {
-                AnalysisStatusText.Text = $"LUFS 解析失敗: {failed} 曲";
+                AnalysisStatusText.Text = AppLanguage.T($"LUFS 解析失敗: {failed} 曲", $"LUFS failed: {failed}");
                 AnalysisStatusPanel.ToolTip = _lastAnalysisError;
             }
             else
@@ -485,7 +549,7 @@ public partial class MainWindow : Window
                 SyncPeakObservationToEngine();
                 ChipMixerPanel.Children.Add(new TextBlock
                 {
-                    Text = "再生中のチップはありません。",
+                    Text = AppLanguage.T("再生中のチップはありません。", "No active chips."),
                     Margin = new Thickness(8),
                     Foreground = (Brush)FindResource("TextMutedBrush"),
                 });
@@ -515,8 +579,8 @@ public partial class MainWindow : Window
                 buttons.Children.Add(dacLed);
 
                 var key = chip.Key;
-                var muteBtn = new ToggleButton { Content = "M", Width = 26, Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(4, 0, 3, 0), IsChecked = chip.Mute, ToolTip = "ミュート" };
-                var soloBtn = new ToggleButton { Content = "S", Width = 26, Padding = new Thickness(0, 1, 0, 1), IsChecked = chip.Solo, ToolTip = "ソロ" };
+                var muteBtn = new ToggleButton { Content = "M", Width = 26, Padding = new Thickness(0, 1, 0, 1), Margin = new Thickness(4, 0, 3, 0), IsChecked = chip.Mute, ToolTip = AppLanguage.T("ミュート", "Mute") };
+                var soloBtn = new ToggleButton { Content = "S", Width = 26, Padding = new Thickness(0, 1, 0, 1), IsChecked = chip.Solo, ToolTip = AppLanguage.T("ソロ", "Solo") };
                 muteBtn.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetChipMute(key, muteBtn.IsChecked == true); };
                 soloBtn.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetChipSolo(key, soloBtn.IsChecked == true); };
                 buttons.Children.Add(muteBtn);
@@ -559,7 +623,7 @@ public partial class MainWindow : Window
                     FontSize = 10,
                     FontFamily = new FontFamily("Consolas"),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "ダブルクリックで 100% (0.0 dB) に戻す",
+                    ToolTip = AppLanguage.T("ダブルクリックで 100% (0.0 dB) に戻す", "Double-click to reset to 100% (0.0 dB)"),
                 };
                 DockPanel.SetDock(gainText, Dock.Right);
                 var gainSlider = new Slider
@@ -568,7 +632,7 @@ public partial class MainWindow : Window
                     Maximum = 2.0,
                     Value = chip.Gain,
                     VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "ダブルクリックで 100% (0.0 dB) に戻す",
+                    ToolTip = AppLanguage.T("ダブルクリックで 100% (0.0 dB) に戻す", "Double-click to reset to 100% (0.0 dB)"),
                 };
                 gainSlider.ValueChanged += (_, args) =>
                 {
@@ -621,11 +685,15 @@ public partial class MainWindow : Window
                     if (chip.IsPeakOnlyVoices)
                     {
                         bool hasDry = chip.Voices.Any(v => v.PeakPath == VgmPeakPath.DryOnly);
-                        expanderHeader = $"チャンネル / Peak ({chip.Voices.Count}){(hasDry ? " [ピーク・DRY]" : " [ピーク]")}";
+                        expanderHeader = AppLanguage.T(
+                            $"チャンネル / Peak ({chip.Voices.Count}){(hasDry ? " [ピーク・DRY]" : " [ピーク]")}",
+                            $"Channels / Peak ({chip.Voices.Count}){(hasDry ? " [Peak DRY]" : " [Peak]")}");
                     }
                     else
                     {
-                        expanderHeader = $"チャンネル / Voice ({chip.Voices.Count}){(showMuteSolo ? "" : " [読取専用]")}";
+                        expanderHeader = AppLanguage.T(
+                            $"チャンネル / Voice ({chip.Voices.Count}){(showMuteSolo ? "" : " [読取専用]")}",
+                            $"Channels / Voice ({chip.Voices.Count}){(showMuteSolo ? "" : " [Read-Only]")}");
                     }
 
                     var expander = new Expander
@@ -651,7 +719,7 @@ public partial class MainWindow : Window
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showPcmCol ? new GridLength(36) : new GridLength(0) });
+                        vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showPcmCol ? new GridLength(40) : new GridLength(0) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showMuteSolo ? new GridLength(24) : new GridLength(0) });
                         vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = showMuteSolo ? new GridLength(24) : new GridLength(0) });
 
@@ -713,8 +781,8 @@ public partial class MainWindow : Window
                         bool isPcmRow = v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm;
                         var pcmEditBtn = new Button
                         {
-                            Content = "補正",
-                            Width = 32,
+                            Content = AppLanguage.T("補正", "Tune"),
+                            Width = 36,
                             Height = 18,
                             FontSize = 9,
                             Padding = new Thickness(2, 0, 2, 0),
@@ -724,7 +792,7 @@ public partial class MainWindow : Window
                             Visibility = isPcmRow ? Visibility.Visible : Visibility.Hidden,
                             IsEnabled = false,
                             Opacity = 0.35,
-                            ToolTip = "この PCM 素材の基準音程を手動補正",
+                            ToolTip = AppLanguage.T("この PCM 素材の基準音程を手動補正", "Manually override reference pitch for this PCM sample"),
                         };
                         Grid.SetColumn(pcmEditBtn, 5);
 
@@ -738,7 +806,7 @@ public partial class MainWindow : Window
                             IsChecked = v.Mute,
                             IsEnabled = v.CanMute,
                             Visibility = showMuteSolo ? Visibility.Visible : Visibility.Collapsed,
-                            ToolTip = "チャンネルミュート",
+                            ToolTip = AppLanguage.T("チャンネルミュート", "Voice Mute"),
                         };
                         vMute.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetVoiceMute(key, voiceId, vMute.IsChecked == true); };
                         Grid.SetColumn(vMute, 6);
@@ -753,7 +821,7 @@ public partial class MainWindow : Window
                             IsChecked = v.Solo,
                             IsEnabled = chip.CanVoiceSolo,
                             Visibility = showMuteSolo ? Visibility.Visible : Visibility.Collapsed,
-                            ToolTip = "チャンネルソロ",
+                            ToolTip = AppLanguage.T("チャンネルソロ", "Voice Solo"),
                         };
                         vSolo.Click += (_, _) => { if (!_suppressChipMixerEvents) _engine.SetVoiceSolo(key, voiceId, vSolo.IsChecked == true); };
                         Grid.SetColumn(vSolo, 7);
@@ -926,10 +994,12 @@ public partial class MainWindow : Window
 
                         if (v.HasNote)
                         {
-                            string tag = v.IsPcmManualPitch ? " [手]" : (v.IsPcmVoice ? " [推]" : string.Empty);
+                            string tag = v.IsPcmManualPitch
+                                ? AppLanguage.T(" [手]", " [Man]")
+                                : (v.IsPcmVoice ? AppLanguage.T(" [推]", " [Est]") : string.Empty);
                             vr.FreqText.Text = $"{v.NoteName}{v.Octave} {v.Cents:+0;-0;0}c{tag}";
                             vr.FreqText.ToolTip = v.PcmPeriodicity.HasValue
-                                ? $"{v.FrequencyHz:F1} Hz / 周期性 {v.PcmPeriodicity.Value:F2}"
+                                ? AppLanguage.T($"{v.FrequencyHz:F1} Hz / 周期性 {v.PcmPeriodicity.Value:F2}", $"{v.FrequencyHz:F1} Hz / periodicity {v.PcmPeriodicity.Value:F2}")
                                 : $"{v.FrequencyHz:F1} Hz";
                         }
                         else if (v.IsPcmVoice && v.PcmSpeed > 0.0)
@@ -962,7 +1032,7 @@ public partial class MainWindow : Window
                         else
                         {
                             vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
-                            vr.LevelBar.ToolTip = v.HasLevel ? $"音量レジスタ値: {v.Level}" : null;
+                            vr.LevelBar.ToolTip = v.HasLevel ? AppLanguage.T($"音量レジスタ値: {v.Level}", $"Volume register: {v.Level}") : null;
                             if (vr.LastClipped)
                             {
                                 vr.LastClipped = false;
@@ -1058,16 +1128,16 @@ public partial class MainWindow : Window
 
     private static string FormatPeakTooltip(ChipVoiceView v)
     {
-        string pathNote = v.PeakPath == VgmPeakPath.DryOnly ? " [DRY（エフェクト前）]" : string.Empty;
+        string pathNote = v.PeakPath == VgmPeakPath.DryOnly ? AppLanguage.T(" [DRY（エフェクト前）]", " [DRY (pre-FX)]") : string.Empty;
         string stateNote = v.PeakState switch
         {
-            VgmPeakState.Disabled => "ピーク観測: 無効",
-            VgmPeakState.Unavailable => "ピーク観測: 非対応（分離不能）",
+            VgmPeakState.Disabled => AppLanguage.T("ピーク観測: 無効", "Peak meter: disabled"),
+            VgmPeakState.Unavailable => AppLanguage.T("ピーク観測: 非対応（分離不能）", "Peak meter: unavailable"),
             _ => v.PeakHasStereo
-                ? $"実測ピーク: L {FormatPeakDb(v.PeakLeftLinear)} / R {FormatPeakDb(v.PeakRightLinear)}{pathNote}"
-                : $"実測ピーク: {FormatPeakDb(v.PeakDisplayLinear)}{pathNote}",
+                ? AppLanguage.T($"実測ピーク: L {FormatPeakDb(v.PeakLeftLinear)} / R {FormatPeakDb(v.PeakRightLinear)}{pathNote}", $"Voice peak: L {FormatPeakDb(v.PeakLeftLinear)} / R {FormatPeakDb(v.PeakRightLinear)}{pathNote}")
+                : AppLanguage.T($"実測ピーク: {FormatPeakDb(v.PeakDisplayLinear)}{pathNote}", $"Voice peak: {FormatPeakDb(v.PeakDisplayLinear)}{pathNote}"),
         };
-        return v.PeakClipped ? $"{stateNote}\n※ 0 dBFS 超え" : stateNote;
+        return v.PeakClipped ? AppLanguage.T($"{stateNote}\n※ 0 dBFS 超え", $"{stateNote}\n* Exceeds 0 dBFS") : stateNote;
     }
 
     private Border CreateActivityBadge(string text) => new()
@@ -1119,7 +1189,7 @@ public partial class MainWindow : Window
                     ?? _playQueue.FirstOrDefault(t => string.Equals(t.Path, currentFilePath, StringComparison.OrdinalIgnoreCase));
         bool saved = track?.Override?.ChipControls is { Count: > 0 };
         ClearChipBalanceBtn.IsEnabled = saved;
-        ChipBalanceStatusText.Text = saved ? "バランス保存済" : string.Empty;
+        ChipBalanceStatusText.Text = saved ? AppLanguage.T("バランス保存済", "Saved Balance") : string.Empty;
     }
 
     private void ChipWaveToggle_Changed(object sender, RoutedEventArgs e)
@@ -1183,7 +1253,7 @@ public partial class MainWindow : Window
 
         ApplyOverrideToLoadedTrackCollections(track.Id, ov);
         UpdateChipBalanceStatusUi(snap.CurrentFilePath);
-        StatusMessageText.Text = $"「{track.DisplayTitle}」のチップバランスを保存しました。";
+        StatusMessageText.Text = AppLanguage.T($"「{track.DisplayTitle}」のチップバランスを保存しました。", $"Saved chip balance for \"{track.DisplayTitle}\".");
     }
 
     private void ClearChipBalance_Click(object sender, RoutedEventArgs e)
@@ -1210,7 +1280,7 @@ public partial class MainWindow : Window
         }
 
         UpdateChipBalanceStatusUi(snap.CurrentFilePath);
-        StatusMessageText.Text = $"「{track.DisplayTitle}」の保存済みチップバランスを解除しました。";
+        StatusMessageText.Text = AppLanguage.T($"「{track.DisplayTitle}」の保存済みチップバランスを解除しました。", $"Cleared saved chip balance for \"{track.DisplayTitle}\".");
     }
 
     private void ApplyOverrideToLoadedTrackCollections(long trackId, TrackOverrideRecord? ov)
@@ -1344,7 +1414,7 @@ public partial class MainWindow : Window
         AddToPlaylistMenu.Items.Clear();
         if (_playlists.Count == 0)
         {
-            AddToPlaylistMenu.Items.Add(new MenuItem { Header = "(プレイリストがありません)", IsEnabled = false });
+            AddToPlaylistMenu.Items.Add(new MenuItem { Header = AppLanguage.T("(プレイリストがありません)", "(No playlists)"), IsEnabled = false });
             return;
         }
 
@@ -1362,7 +1432,7 @@ public partial class MainWindow : Window
                         RefreshTrackList();
                     if (_playQueuePlaylistId == pl.Id)
                         RefreshCurrentTrackLoudness();
-                    StatusMessageText.Text = $"「{pl.Name}」に {ids.Count} 曲追加しました。";
+                    StatusMessageText.Text = AppLanguage.T($"「{pl.Name}」に {ids.Count} 曲追加しました。", $"Added {ids.Count} tracks to \"{pl.Name}\".");
                 }
             };
             AddToPlaylistMenu.Items.Add(item);
@@ -1393,7 +1463,7 @@ public partial class MainWindow : Window
         foreach (var r in rows)
             _visibleTracks.Add(r);
 
-        TrackCountText.Text = $"{_visibleTracks.Count} 曲";
+        TrackCountText.Text = AppLanguage.T($"{_visibleTracks.Count} 曲", $"{_visibleTracks.Count} tracks");
         UpdateViewHeaderText();
 
         UpdateChipFilterButtonUi();
@@ -1404,13 +1474,13 @@ public partial class MainWindow : Window
         int count = _chipFilters.Count + (_dualChipOnly ? 1 : 0);
         if (count == 0)
         {
-            ChipFilterBtn.Content = "チップ絞り込み";
+            ChipFilterBtn.Content = AppLanguage.T("チップ絞り込み", "Chip Filter");
             ClearChipFilterBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             string mode = _matchAllChips ? "AND" : "OR";
-            ChipFilterBtn.Content = $"チップ ({count}, {mode})";
+            ChipFilterBtn.Content = AppLanguage.T($"チップ ({count}, {mode})", $"Chips ({count}, {mode})");
             ClearChipFilterBtn.Visibility = Visibility.Visible;
         }
     }
@@ -1448,10 +1518,10 @@ public partial class MainWindow : Window
 
     private async Task ImportPathsAsync(IEnumerable<string> paths, long? targetPlaylistId, bool prioritize = false)
     {
-        StatusMessageText.Text = "ファイルをスキャン中...";
+        StatusMessageText.Text = AppLanguage.T("ファイルをスキャン中...", "Scanning files...");
         var errors = new List<string>();
         var progress = new Progress<(int Done, int Total, string File)>(p =>
-            StatusMessageText.Text = $"スキャン中 ({p.Done}/{p.Total}): {p.File}");
+            StatusMessageText.Text = AppLanguage.T($"スキャン中 ({p.Done}/{p.Total}): {p.File}", $"Scanning ({p.Done}/{p.Total}): {p.File}"));
         var settingsSnapshot = _settings.Clone();
 
         List<long> importedIds = await Task.Run(() =>
@@ -1475,12 +1545,12 @@ public partial class MainWindow : Window
             RefreshCurrentTrackLoudness();
 
         StatusMessageText.Text = errors.Count == 0
-            ? $"{importedIds.Count} 曲を登録しました。"
-            : $"{importedIds.Count} 曲を登録しました（エラー {errors.Count} 件）。";
+            ? AppLanguage.T($"{importedIds.Count} 曲を登録しました。", $"Registered {importedIds.Count} tracks.")
+            : AppLanguage.T($"{importedIds.Count} 曲を登録しました（エラー {errors.Count} 件）。", $"Registered {importedIds.Count} tracks ({errors.Count} errors).");
 
         if (errors.Count > 0)
         {
-            MessageBox.Show(this, string.Join("\n", errors.Take(15)), "一部ファイルの登録に失敗", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, string.Join("\n", errors.Take(15)), AppLanguage.T("一部ファイルの登録に失敗", "Some Files Failed to Register"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1513,7 +1583,7 @@ public partial class MainWindow : Window
     {
         if (track.IsMissing)
         {
-            MessageBox.Show(this, $"ファイルが見つかりません:\n{track.Path}", "再生エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, AppLanguage.T($"ファイルが見つかりません:\n{track.Path}", $"File not found:\n{track.Path}"), AppLanguage.T("再生エラー", "Playback Error"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -1530,7 +1600,7 @@ public partial class MainWindow : Window
         var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, ResolvePlaylistLufs(_playQueuePlaylistId));
         _engine.Play(eff);
         _analyzer.EnqueueIfNeeded(track, _settings, priority: true);
-        StatusMessageText.Text = $"再生中: {track.DisplayTitle}";
+        StatusMessageText.Text = AppLanguage.T($"再生中: {track.DisplayTitle}", $"Playing: {track.DisplayTitle}");
     }
 
     private void OnTrackEnded()
@@ -1569,7 +1639,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            StatusMessageText.Text = "再生キューが終了しました。";
+            StatusMessageText.Text = AppLanguage.T("再生キューが終了しました。", "End of playback queue.");
             return;
         }
 
@@ -1745,7 +1815,7 @@ public partial class MainWindow : Window
 
     private void EqSaveNew_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new TextPromptDialog("EQ プリセット保存", "新しいプリセット名:", "Custom Preset") { Owner = this };
+        var dlg = new TextPromptDialog(AppLanguage.T("EQ プリセット保存", "Save EQ Preset"), AppLanguage.T("新しいプリセット名:", "New preset name:"), "Custom Preset") { Owner = this };
         if (dlg.ShowDialog() != true)
             return;
 
@@ -1761,7 +1831,7 @@ public partial class MainWindow : Window
             return;
         if (current.IsBuiltin)
         {
-            MessageBox.Show(this, "内蔵プリセットは上書きできません。「新規保存」を使ってください。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppLanguage.T("内蔵プリセットは上書きできません。「新規保存」を使ってください。", "Built-in presets cannot be overwritten. Use \"Save New\" instead."), AppLanguage.T("EQ プリセット", "EQ Preset"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1779,11 +1849,11 @@ public partial class MainWindow : Window
     {
         if (EqPresetCombo.SelectedItem is not EqPreset current || current.IsBuiltin)
         {
-            MessageBox.Show(this, "内蔵プリセットは名前変更できません。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppLanguage.T("内蔵プリセットは名前変更できません。", "Built-in presets cannot be renamed."), AppLanguage.T("EQ プリセット", "EQ Preset"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        var dlg = new TextPromptDialog("EQ プリセット名変更", "新しい名前:", current.Name) { Owner = this };
+        var dlg = new TextPromptDialog(AppLanguage.T("EQ プリセット名変更", "Rename EQ Preset"), AppLanguage.T("新しい名前:", "New name:"), current.Name) { Owner = this };
         if (dlg.ShowDialog() != true)
             return;
 
@@ -1796,11 +1866,11 @@ public partial class MainWindow : Window
     {
         if (EqPresetCombo.SelectedItem is not EqPreset current || current.IsBuiltin)
         {
-            MessageBox.Show(this, "内蔵プリセットは削除できません。", "EQ プリセット", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppLanguage.T("内蔵プリセットは削除できません。", "Built-in presets cannot be deleted."), AppLanguage.T("EQ プリセット", "EQ Preset"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        if (MessageBox.Show(this, $"プリセット「{current.Name}」を削除しますか？", "削除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (MessageBox.Show(this, AppLanguage.T($"プリセット「{current.Name}」を削除しますか？", $"Delete preset \"{current.Name}\"?"), AppLanguage.T("削除確認", "Confirm Delete"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
         _db.DeleteEqPreset(current.Name);
@@ -1814,7 +1884,7 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Filter = "VGM / VGZ ファイル (*.vgm;*.vgz)|*.vgm;*.vgz|すべて|*.*",
+            Filter = AppLanguage.T("VGM / VGZ ファイル (*.vgm;*.vgz)|*.vgm;*.vgz|すべて|*.*", "VGM / VGZ Files (*.vgm;*.vgz)|*.vgm;*.vgz|All Files|*.*"),
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) == true)
@@ -1823,7 +1893,7 @@ public partial class MainWindow : Window
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "VGM / VGZ ファイルを含むフォルダを選択" };
+        var dlg = new OpenFolderDialog { Title = AppLanguage.T("VGM / VGZ ファイルを含むフォルダを選択", "Select Folder Containing VGM / VGZ Files") };
         if (dlg.ShowDialog(this) == true)
             await ImportPathsAsync([dlg.FolderName], _activePlaylistId);
     }
@@ -1872,12 +1942,12 @@ public partial class MainWindow : Window
         RefreshLibraryBtn.IsEnabled = false;
         _analysisFailedIds.Clear();
         _lastAnalysisError = null;
-        StatusMessageText.Text = "ライブラリを更新中...";
+        StatusMessageText.Text = AppLanguage.T("ライブラリを更新中...", "Refreshing library...");
         var settingsSnapshot = _settings.Clone();
         var cancelToken = _shutdownCts.Token;
         int queuedAnalysis = 0;
         var progress = new Progress<(int Done, int Total, string File)>(p =>
-            StatusMessageText.Text = $"ライブラリ検査中 ({p.Done}/{p.Total}): {p.File}");
+            StatusMessageText.Text = AppLanguage.T($"ライブラリ検査中 ({p.Done}/{p.Total}): {p.File}", $"Checking library ({p.Done}/{p.Total}): {p.File}"));
 
         try
         {
@@ -1902,21 +1972,21 @@ public partial class MainWindow : Window
             RefreshTrackList();
             RefreshCurrentTrackLoudness();
 
-            var parts = new List<string> { $"検査 {result.CheckedCount} 曲" };
-            if (result.UpdatedCount > 0) parts.Add($"更新 {result.UpdatedCount}");
-            if (result.RecoveredCount > 0) parts.Add($"復帰 {result.RecoveredCount}");
-            if (result.MissingCount > 0) parts.Add($"欠損 {result.MissingCount}");
-            if (result.ErrorCount > 0) parts.Add($"エラー {result.ErrorCount}");
-            if (queuedAnalysis > 0) parts.Add($"LUFS 解析投入 {queuedAnalysis}");
+            var parts = new List<string> { AppLanguage.T($"検査 {result.CheckedCount} 曲", $"Checked {result.CheckedCount}") };
+            if (result.UpdatedCount > 0) parts.Add(AppLanguage.T($"更新 {result.UpdatedCount}", $"Updated {result.UpdatedCount}"));
+            if (result.RecoveredCount > 0) parts.Add(AppLanguage.T($"復帰 {result.RecoveredCount}", $"Recovered {result.RecoveredCount}"));
+            if (result.MissingCount > 0) parts.Add(AppLanguage.T($"欠損 {result.MissingCount}", $"Missing {result.MissingCount}"));
+            if (result.ErrorCount > 0) parts.Add(AppLanguage.T($"エラー {result.ErrorCount}", $"Errors {result.ErrorCount}"));
+            if (queuedAnalysis > 0) parts.Add(AppLanguage.T($"LUFS 解析投入 {queuedAnalysis}", $"LUFS queued {queuedAnalysis}"));
 
-            StatusMessageText.Text = $"ライブラリ更新完了: {string.Join(" / ", parts)}";
+            StatusMessageText.Text = AppLanguage.T($"ライブラリ更新完了: {string.Join(" / ", parts)}", $"Library refresh complete: {string.Join(" / ", parts)}");
 
             if (result.Errors.Count > 0)
             {
                 MessageBox.Show(
                     this,
                     string.Join("\n", result.Errors.Take(15)),
-                    "一部ファイルの更新に失敗",
+                    AppLanguage.T("一部ファイルの更新に失敗", "Some Files Failed to Refresh"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
@@ -1939,6 +2009,7 @@ public partial class MainWindow : Window
         {
             _isDark = !string.Equals(_settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
             App.ApplyTheme(_settings.Theme);
+            App.ApplyLanguage(AppLanguage.ResolveLanguageCode(_settings.UiLanguage, App.DebugLanguageOverride));
             _db.SaveSettings(_settings);
             ApplySettingsToEngineAndUi();
             _chipMixerSignature = string.Empty; // refresh theme colors
@@ -1946,7 +2017,7 @@ public partial class MainWindow : Window
             _analysisFailedIds.Clear();
             _lastAnalysisError = null;
             EnqueueAllTracksNeedingAnalysis();
-            StatusMessageText.Text = "設定を保存しました。";
+            StatusMessageText.Text = AppLanguage.T("設定を保存しました。", "Settings saved.");
         }
     }
 
@@ -1974,7 +2045,7 @@ public partial class MainWindow : Window
 
     private void CreatePlaylist_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new TextPromptDialog("新規プレイリスト", "プレイリスト名:", "新しいプレイリスト") { Owner = this };
+        var dlg = new TextPromptDialog(AppLanguage.T("新規プレイリスト", "New Playlist"), AppLanguage.T("プレイリスト名:", "Playlist name:"), AppLanguage.T("新しいプレイリスト", "New Playlist")) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             long id = _db.CreatePlaylist(dlg.Value);
@@ -1988,7 +2059,7 @@ public partial class MainWindow : Window
     {
         if (PlaylistList.SelectedItem is not PlaylistRecord pl)
             return;
-        var dlg = new TextPromptDialog("プレイリスト名変更", "新しい名前:", pl.Name) { Owner = this };
+        var dlg = new TextPromptDialog(AppLanguage.T("プレイリスト名変更", "Rename Playlist"), AppLanguage.T("新しい名前:", "New name:"), pl.Name) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             _db.RenamePlaylist(pl.Id, dlg.Value);
@@ -2001,7 +2072,7 @@ public partial class MainWindow : Window
     {
         if (PlaylistList.SelectedItem is not PlaylistRecord pl)
             return;
-        var dlg = new TextPromptDialog("プレイリスト複製", "複製先の名前:", $"{pl.Name} (コピー)") { Owner = this };
+        var dlg = new TextPromptDialog(AppLanguage.T("プレイリスト複製", "Duplicate Playlist"), AppLanguage.T("複製先の名前:", "Duplicate name:"), AppLanguage.T($"{pl.Name} (コピー)", $"{pl.Name} (Copy)")) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             long newId = _db.DuplicatePlaylist(pl.Id, dlg.Value);
@@ -2015,7 +2086,7 @@ public partial class MainWindow : Window
     {
         if (PlaylistList.SelectedItem is not PlaylistRecord pl)
             return;
-        if (MessageBox.Show(this, $"プレイリスト「{pl.Name}」を削除しますか？（元ファイルやライブラリ登録は保持されます）", "削除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (MessageBox.Show(this, AppLanguage.T($"プレイリスト「{pl.Name}」を削除しますか？（元ファイルやライブラリ登録は保持されます）", $"Delete playlist \"{pl.Name}\"? (Files and library entries will be kept.)"), AppLanguage.T("削除確認", "Confirm Delete"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
         _db.DeletePlaylist(pl.Id);
@@ -2032,7 +2103,7 @@ public partial class MainWindow : Window
 
     private async void ImportM3u_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFileDialog { Filter = "M3U プレイリスト (*.m3u;*.m3u8)|*.m3u;*.m3u8|すべて|*.*" };
+        var dlg = new OpenFileDialog { Filter = AppLanguage.T("M3U プレイリスト (*.m3u;*.m3u8)|*.m3u;*.m3u8|すべて|*.*", "M3U Playlists (*.m3u;*.m3u8)|*.m3u;*.m3u8|All Files|*.*") };
         if (dlg.ShowDialog(this) != true)
             return;
 
@@ -2076,11 +2147,11 @@ public partial class MainWindow : Window
             RefreshPlaylists();
             RefreshTrackList();
             EnqueueTracksByIds(trackIds);
-            StatusMessageText.Text = $"「{plName}」に {trackIds.Count} 曲をインポートしました。";
+            StatusMessageText.Text = AppLanguage.T($"「{plName}」に {trackIds.Count} 曲をインポートしました。", $"Imported {trackIds.Count} tracks into \"{plName}\".");
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"インポートに失敗しました:\n{ex.Message}", "M3U インポート", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, AppLanguage.T($"インポートに失敗しました:\n{ex.Message}", $"Import failed:\n{ex.Message}"), AppLanguage.T("M3U インポート", "M3U Import"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -2088,7 +2159,7 @@ public partial class MainWindow : Window
     {
         if (!_activePlaylistId.HasValue)
         {
-            MessageBox.Show(this, "エクスポートするプレイリストを選択してください。", "M3U エクスポート", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppLanguage.T("エクスポートするプレイリストを選択してください。", "Select a playlist to export."), AppLanguage.T("M3U エクスポート", "M3U Export"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         var pl = _playlists.FirstOrDefault(p => p.Id == _activePlaylistId.Value);
@@ -2104,11 +2175,11 @@ public partial class MainWindow : Window
         {
             var entries = _visibleTracks.Select(t => new M3uEntry(t.Path, (int)Math.Round(t.Ticks / 44100.0), t.DisplayTitle)).ToList();
             M3uPlaylistCodec.Export(dlg.FileName, entries);
-            StatusMessageText.Text = $"プレイリストを出力しました: {dlg.FileName}";
+            StatusMessageText.Text = AppLanguage.T($"プレイリストを出力しました: {dlg.FileName}", $"Exported playlist: {dlg.FileName}");
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"エクスポートに失敗しました:\n{ex.Message}", "M3U エクスポート", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, AppLanguage.T($"エクスポートに失敗しました:\n{ex.Message}", $"Export failed:\n{ex.Message}"), AppLanguage.T("M3U エクスポート", "M3U Export"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -2142,7 +2213,7 @@ public partial class MainWindow : Window
         var selected = GetSelectedTracks();
         if (selected.Count == 0)
             return;
-        if (MessageBox.Show(this, $"{selected.Count} 曲をライブラリから登録解除しますか？（元ファイルは削除されません）", "登録解除確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (MessageBox.Show(this, AppLanguage.T($"{selected.Count} 曲をライブラリから登録解除しますか？（元ファイルは削除されません）", $"Remove {selected.Count} tracks from the library? (Source files will not be deleted.)"), AppLanguage.T("登録解除確認", "Confirm Removal"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
         foreach (var tr in selected.DistinctBy(t => t.Id))
@@ -2177,7 +2248,7 @@ public partial class MainWindow : Window
             if (fresh is not null)
                 _analyzer.EnqueueIfNeeded(fresh, _settings, priority: true);
             RefreshCurrentTrackLoudness();
-            StatusMessageText.Text = $"「{track.DisplayTitle}」の個別設定を更新しました。";
+            StatusMessageText.Text = AppLanguage.T($"「{track.DisplayTitle}」の個別設定を更新しました。", $"Updated per-track settings for \"{track.DisplayTitle}\".");
         }
     }
 
@@ -2194,8 +2265,8 @@ public partial class MainWindow : Window
             queued++;
         }
         StatusMessageText.Text = queued > 0
-            ? $"{queued} 曲を優先再解析キューへ追加しました。"
-            : "再解析可能な曲が選択されていません。";
+            ? AppLanguage.T($"{queued} 曲を優先再解析キューへ追加しました。", $"Queued {queued} tracks for priority re-analysis.")
+            : AppLanguage.T("再解析可能な曲が選択されていません。", "No tracks available for re-analysis are selected.");
     }
 
     private void ExportWav_Click(object sender, RoutedEventArgs e)
@@ -2214,7 +2285,7 @@ public partial class MainWindow : Window
 
         if (track is null)
         {
-            MessageBox.Show(this, "WAV 出力する曲を選択してください。", "WAV 出力", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, AppLanguage.T("WAV 出力する曲を選択してください。", "Select a track to export as WAV."), AppLanguage.T("WAV 出力", "Export WAV"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -2229,19 +2300,23 @@ public partial class MainWindow : Window
             var effTmp = VgmDatabase.ResolvePlaybackSettings(track, _settings, playlistLufs);
             if (!_settings.LoudnessEnabled)
             {
-                loudnessSummary = "ラウドネス正規化: OFF";
+                loudnessSummary = AppLanguage.T("ラウドネス正規化: OFF", "Loudness Normalization: OFF");
             }
             else if (playlistLufs.HasValue)
             {
                 double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
-                loudnessSummary = $"ラウドネス: プレイリスト単位「{pl?.Name ?? "?"}」 ({playlistLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)";
+                loudnessSummary = AppLanguage.T(
+                    $"ラウドネス: プレイリスト単位「{pl?.Name ?? "?"}」 ({playlistLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)",
+                    $"Loudness: Playlist \"{pl?.Name ?? "?"}\" ({playlistLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)");
             }
             else
             {
                 double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
                 loudnessSummary = effTmp.MeasuredLufs.HasValue
-                    ? $"ラウドネス: プレイリスト未解析のため曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)"
-                    : "ラウドネス: 未解析 (0.0 dB)";
+                    ? AppLanguage.T(
+                        $"ラウドネス: プレイリスト未解析のため曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)",
+                        $"Loudness: Track (playlist pending) ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)")
+                    : AppLanguage.T("ラウドネス: 未解析 (0.0 dB)", "Loudness: Pending (0.0 dB)");
             }
         }
         else
@@ -2249,16 +2324,18 @@ public partial class MainWindow : Window
             var effTmp = VgmDatabase.ResolvePlaybackSettings(track, _settings);
             if (!_settings.LoudnessEnabled)
             {
-                loudnessSummary = "ラウドネス正規化: OFF";
+                loudnessSummary = AppLanguage.T("ラウドネス正規化: OFF", "Loudness Normalization: OFF");
             }
             else if (effTmp.MeasuredLufs.HasValue)
             {
                 double gainDb = LoudnessMeter.ComputeGainDb(effTmp.MeasuredLufs, effTmp.TargetLufs, _settings.MaxBoostDb);
-                loudnessSummary = $"ラウドネス: 曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)";
+                loudnessSummary = AppLanguage.T(
+                    $"ラウドネス: 曲単位 ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)",
+                    $"Loudness: Track ({effTmp.MeasuredLufs.Value:F1} → {effTmp.TargetLufs:F1} LUFS / {gainDb:+0.0;-0.0;0.0} dB)");
             }
             else
             {
-                loudnessSummary = "ラウドネス: 曲単位（未解析 / 0.0 dB）";
+                loudnessSummary = AppLanguage.T("ラウドネス: 曲単位（未解析 / 0.0 dB）", "Loudness: Track (pending / 0.0 dB)");
             }
         }
 
@@ -2442,10 +2519,10 @@ public partial class MainWindow : Window
     {
         RepeatModeBtn.Content = _settings.RepeatMode switch
         {
-            PlaybackRepeatMode.RepeatAll => "全リピート",
-            PlaybackRepeatMode.RepeatOne => "1曲リピ",
-            PlaybackRepeatMode.Shuffle => "シャッフル",
-            _ => "順次",
+            PlaybackRepeatMode.RepeatAll => AppLanguage.T("全リピート", "Repeat All"),
+            PlaybackRepeatMode.RepeatOne => AppLanguage.T("1曲リピ", "Repeat One"),
+            PlaybackRepeatMode.Shuffle => AppLanguage.T("シャッフル", "Shuffle"),
+            _ => AppLanguage.T("順次", "Sequential"),
         };
     }
 

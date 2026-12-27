@@ -1,7 +1,7 @@
 <Window x:Class="VGMPlayer.App.Dialogs.ChipFilterDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="使用チップで絞り込み"
+        Title="{DynamicResource Str_Chip_Title}"
         Width="460" Height="520"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource BgBrush}"
@@ -20,11 +20,11 @@
                  TextChanged="FilterBox_TextChanged" />
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-            <RadioButton x:Name="AndRadio" Content="AND（すべて含む）" IsChecked="True" Margin="0,0,16,0"
+            <RadioButton x:Name="AndRadio" Content="{DynamicResource Str_Chip_And}" IsChecked="True" Margin="0,0,16,0"
                          Foreground="{DynamicResource TextBrush}" />
-            <RadioButton x:Name="OrRadio" Content="OR（いずれか含む）" Margin="0,0,16,0"
+            <RadioButton x:Name="OrRadio" Content="{DynamicResource Str_Chip_Or}" Margin="0,0,16,0"
                          Foreground="{DynamicResource TextBrush}" />
-            <CheckBox x:Name="DualOnlyCheck" Content="デュアル構成 (×2) のみ"
+            <CheckBox x:Name="DualOnlyCheck" Content="{DynamicResource Str_Chip_DualOnly}"
                       Foreground="{DynamicResource TextBrush}" />
         </StackPanel>
 
@@ -42,10 +42,10 @@
         </Border>
 
         <Grid Grid.Row="3" Margin="0,12,0,0">
-            <Button Content="クリア" Width="80" HorizontalAlignment="Left" Click="Clear_Click" />
+            <Button Content="{DynamicResource Str_Common_Clear}" Width="80" HorizontalAlignment="Left" Click="Clear_Click" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="適用" Width="84" IsDefault="True" Margin="0,0,8,0" Click="Apply_Click" />
-                <Button Content="キャンセル" Width="88" IsCancel="True" />
+                <Button Content="{DynamicResource Str_Common_Apply}" Width="84" IsDefault="True" Margin="0,0,8,0" Click="Apply_Click" />
+                <Button Content="{DynamicResource Str_Common_Cancel}" Width="88" IsCancel="True" />
             </StackPanel>
         </Grid>
     </Grid>

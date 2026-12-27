@@ -234,13 +234,15 @@ public static class ExternalBankLoader
         bool hasOpl4 = player.GetChips().Any(c => c.Key.ChipId == VgmChipId.Ymf278b);
         if (hasOpl4 && !string.IsNullOrWhiteSpace(banks.Opl4RomPath))
         {
-            byte[] rom = ReadExactFile(banks.Opl4RomPath, Opl4RomBytes, "YMF278B (OPL4) 波形 ROM");
+            byte[] rom = ReadExactFile(banks.Opl4RomPath, Opl4RomBytes, AppLanguage.T("YMF278B (OPL4) 波形 ROM", "YMF278B (OPL4) Wave ROM"));
             if (banks.CheckOpl4Crc)
             {
                 uint actualCrc = ComputeCrc32(rom);
                 if (actualCrc != banks.Opl4Crc32)
                     throw new InvalidDataException(
-                        $"YMF278B (OPL4) 波形 ROM の CRC32 が一致しません（期待: {banks.Opl4Crc32:X8}、実際: {actualCrc:X8}）。");
+                        AppLanguage.T(
+                            $"YMF278B (OPL4) 波形 ROM の CRC32 が一致しません（期待: {banks.Opl4Crc32:X8}、実際: {actualCrc:X8}）。",
+                            $"YMF278B (OPL4) Wave ROM CRC32 mismatch (expected: {banks.Opl4Crc32:X8}, actual: {actualCrc:X8})."));
             }
 
             try
@@ -274,7 +276,7 @@ public static class ExternalBankLoader
 
         if (hasOpna && !string.IsNullOrWhiteSpace(banks.OpnaRhythmPath))
         {
-            byte[] rom = ReadExactFile(banks.OpnaRhythmPath, 8192, "OPNA リズム ROM");
+            byte[] rom = ReadExactFile(banks.OpnaRhythmPath, 8192, AppLanguage.T("OPNA リズム ROM", "OPNA Rhythm ROM"));
             opts.OpnaRhythm = rom;
             if (banks.CheckOpnaCrc)
             {
@@ -288,19 +290,19 @@ public static class ExternalBankLoader
         {
             if (!string.IsNullOrWhiteSpace(banks.OpllBankPath))
             {
-                opts.OpllBank = ReadExactFile(banks.OpllBankPath, 144, "YM2413 一体音色バンク");
+                opts.OpllBank = ReadExactFile(banks.OpllBankPath, 144, AppLanguage.T("YM2413 一体音色バンク", "YM2413 Combined Instrument Bank"));
                 opts.MelodyMode = 0;
             }
             else
             {
                 if (!string.IsNullOrWhiteSpace(banks.OpllMelodyPath))
                 {
-                    opts.OpllMelody = ReadExactFile(banks.OpllMelodyPath, 120, "YM2413 旋律音色");
+                    opts.OpllMelody = ReadExactFile(banks.OpllMelodyPath, 120, AppLanguage.T("YM2413 旋律音色", "YM2413 Melody Bank"));
                     opts.MelodyMode = banks.MelodyMode;
                 }
                 if (!string.IsNullOrWhiteSpace(banks.OpllRhythmPath))
                 {
-                    opts.OpllRhythm = ReadExactFile(banks.OpllRhythmPath, 24, "YM2413 リズム音色");
+                    opts.OpllRhythm = ReadExactFile(banks.OpllRhythmPath, 24, AppLanguage.T("YM2413 リズム音色", "YM2413 Rhythm Bank"));
                 }
             }
         }
@@ -308,7 +310,7 @@ public static class ExternalBankLoader
         {
             if (!string.IsNullOrWhiteSpace(banks.Vrc7MelodyPath))
             {
-                opts.Vrc7Melody = ReadExactFile(banks.Vrc7MelodyPath, 120, "VRC7 旋律音色");
+                opts.Vrc7Melody = ReadExactFile(banks.Vrc7MelodyPath, 120, AppLanguage.T("VRC7 旋律音色", "VRC7 Melody Bank"));
                 opts.MelodyMode = banks.MelodyMode;
             }
         }
@@ -336,11 +338,16 @@ public static class ExternalBankLoader
     private static byte[] ReadExactFile(string path, int expectedBytes, string label)
     {
         if (!File.Exists(path))
-            throw new FileNotFoundException($"{label}ファイルが見つかりません: {path}", path);
+            throw new FileNotFoundException(
+                AppLanguage.T($"{label}ファイルが見つかりません: {path}", $"{label} file not found: {path}"),
+                path);
 
         byte[] data = File.ReadAllBytes(path);
         if (data.Length != expectedBytes)
-            throw new InvalidDataException($"{label}のサイズが不正です（期待: {expectedBytes} バイト、実際: {data.Length} バイト）: {path}");
+            throw new InvalidDataException(
+                AppLanguage.T(
+                    $"{label}のサイズが不正です（期待: {expectedBytes} バイト、実際: {data.Length} バイト）: {path}",
+                    $"Invalid {label} file size (expected: {expectedBytes} bytes, actual: {data.Length} bytes): {path}"));
 
         return data;
     }

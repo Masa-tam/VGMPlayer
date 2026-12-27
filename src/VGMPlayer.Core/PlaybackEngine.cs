@@ -1333,13 +1333,19 @@ public sealed class PlaybackEngine : IDisposable
         }).ToList();
 
         string title = _currentInfo is not null
-            ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
+                : FirstNonEmpty(_currentInfo.TitleEn, _currentInfo.TitleJp, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? "")))
             : string.Empty;
         string game = _currentInfo is not null
-            ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn)
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn)
+                : FirstNonEmpty(_currentInfo.GameEn, _currentInfo.GameJp))
             : string.Empty;
         string author = _currentInfo is not null
-            ? FirstNonEmpty(_currentInfo.AuthorJp, _currentInfo.AuthorEn)
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentInfo.AuthorJp, _currentInfo.AuthorEn)
+                : FirstNonEmpty(_currentInfo.AuthorEn, _currentInfo.AuthorJp))
             : string.Empty;
 
         var snap = new VisualizerSnapshot(

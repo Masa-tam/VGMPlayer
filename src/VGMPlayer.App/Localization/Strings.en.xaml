@@ -119,6 +119,9 @@
     <sys:String x:Key="Str_Set_Language">Display Language</sys:String>
     <sys:String x:Key="Str_Set_LangAuto">Auto (Follow OS UI Language)</sys:String>
     <sys:String x:Key="Str_Set_MinToTray">Minimize to system tray when closing window</sys:String>
+    <sys:String x:Key="Str_Set_PcmPitchEstimation">Enable PCM pitch estimation &amp; manual override (C140 / MultiPCM, experimental)</sys:String>
+    <sys:String x:Key="Str_Set_DbBackup">Backup Database...</sys:String>
+    <sys:String x:Key="Str_Set_OpenDataFolder">Open Data Folder</sys:String>
     <sys:String x:Key="Str_Set_PlaybackDefaults">Playback / Loop Defaults</sys:String>
     <sys:String x:Key="Str_Set_LoopMode">Loop Mode</sys:String>
     <sys:String x:Key="Str_Set_LoopAuto">AUTO (Header)</sys:String>

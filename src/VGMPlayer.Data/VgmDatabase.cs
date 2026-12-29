@@ -5,9 +5,15 @@ using VGMPlayer.Native;
 
 namespace VGMPlayer.Data;
 
+public sealed record DatabaseMigrationReport(
+    int FromVersion,
+    int ToVersion,
+    string? BackupPath,
+    int ClearedAutoPcmPitchCount);
+
 public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
 {
-    private const int CurrentSchemaVersion = 4;
+    private const int CurrentSchemaVersion = 5;
     private readonly string _connectionString;
     private readonly object _sync = new();
 
@@ -18,6 +24,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
     };
 
     public string DatabasePath { get; }
+    public DatabaseMigrationReport? LastMigration { get; private set; }
 
     public VgmDatabase(string databasePath)
     {
@@ -41,9 +48,60 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
         using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA foreign_keys = ON;";
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;";
         pragma.ExecuteNonQuery();
         return conn;
+    }
+
+    public string CreateBackup(string? destinationPath = null)
+    {
+        lock (_sync)
+        {
+            string target = destinationPath ?? BuildDefaultBackupPath(null);
+            target = Path.GetFullPath(target);
+            if (string.Equals(target, DatabasePath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(AppLanguage.T(
+                    "バックアップ先に現在のデータベースファイル自身は指定できません。",
+                    "Backup destination cannot be the active database file itself."));
+
+            using var conn = OpenConnection();
+            BackupConnectionToPath(conn, target);
+            return target;
+        }
+    }
+
+    private string BuildDefaultBackupPath(int? fromVersion)
+    {
+        string dir = Path.GetDirectoryName(DatabasePath) ?? Environment.CurrentDirectory;
+        string name = Path.GetFileNameWithoutExtension(DatabasePath);
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string verTag = fromVersion.HasValue ? $"-v{fromVersion.Value}" : string.Empty;
+        string candidate = Path.Combine(dir, $"{name}.backup{verTag}-{stamp}.db");
+        int seq = 1;
+        while (File.Exists(candidate))
+            candidate = Path.Combine(dir, $"{name}.backup{verTag}-{stamp}-{seq++}.db");
+        return candidate;
+    }
+
+    private static void BackupConnectionToPath(SqliteConnection sourceConn, string destinationPath)
+    {
+        string? dir = Path.GetDirectoryName(destinationPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        if (File.Exists(destinationPath))
+            File.Delete(destinationPath);
+
+        var destBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = destinationPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+        };
+        using var destConn = new SqliteConnection(destBuilder.ToString());
+        destConn.Open();
+        sourceConn.BackupDatabase(destConn);
+        destConn.Close();
+        SqliteConnection.ClearPool(destConn);
     }
 
     private void InitializeSchema()
@@ -186,13 +244,34 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         }
     }
 
-    private static void MigrateSchema(SqliteConnection conn)
+    private void MigrateSchema(SqliteConnection conn)
     {
         int schemaVersion;
         using (var verCmd = conn.CreateCommand())
         {
             verCmd.CommandText = "PRAGMA user_version;";
             schemaVersion = Convert.ToInt32(verCmd.ExecuteScalar() ?? 0);
+        }
+
+        if (schemaVersion > CurrentSchemaVersion)
+        {
+            throw new InvalidOperationException(AppLanguage.T(
+                $"このデータベースは新しいバージョンの VGMPlayer（スキーマ v{schemaVersion}）で作成されています（現在の対応バージョン: v{CurrentSchemaVersion}）。データ破損を防ぐため起動を中止しました。最新版へアップデートするか、バックアップから復元してください。",
+                $"This database was created by a newer version of VGMPlayer (schema v{schemaVersion}; current supported version: v{CurrentSchemaVersion}). Startup aborted to prevent data loss. Update VGMPlayer or restore a backup."));
+        }
+
+        string? backupPath = null;
+        int clearedAutoPcmPitchCount = 0;
+        if (schemaVersion > 0 && schemaVersion < CurrentSchemaVersion)
+        {
+            // Flush WAL and take a consistent snapshot before any schema/data migration.
+            using (var ckpt = conn.CreateCommand())
+            {
+                ckpt.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                ckpt.ExecuteNonQuery();
+            }
+            backupPath = BuildDefaultBackupPath(schemaVersion);
+            BackupConnectionToPath(conn, backupPath);
         }
 
         if (schemaVersion < 2)
@@ -310,11 +389,48 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             }
         }
 
+        if (schemaVersion < 5)
+        {
+            using var tx = conn.BeginTransaction();
+            using (var delCmd = conn.CreateCommand())
+            {
+                delCmd.Transaction = tx;
+                delCmd.CommandText = "DELETE FROM pcm_pitch_cache WHERE manual_cycles IS NULL;";
+                clearedAutoPcmPitchCount = delCmd.ExecuteNonQuery();
+            }
+            using (var clearAutoCmd = conn.CreateCommand())
+            {
+                clearAutoCmd.Transaction = tx;
+                clearAutoCmd.CommandText = """
+                    UPDATE pcm_pitch_cache
+                    SET has_pitch = 0,
+                        cycles_per_sample = 0.0,
+                        analysis_ver = 0,
+                        analysis_offset = 0,
+                        analysis_count = 0,
+                        has_periodicity = 0,
+                        periodicity = 0.0
+                    WHERE manual_cycles IS NOT NULL;
+                    """;
+                clearAutoCmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+
         if (schemaVersion < CurrentSchemaVersion)
         {
             using var setVer = conn.CreateCommand();
             setVer.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
             setVer.ExecuteNonQuery();
+
+            if (schemaVersion > 0)
+            {
+                LastMigration = new DatabaseMigrationReport(
+                    schemaVersion,
+                    CurrentSchemaVersion,
+                    backupPath,
+                    clearedAutoPcmPitchCount);
+            }
         }
     }
 
@@ -355,16 +471,48 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
 
     public long UpsertTrack(TrackRecord track) => UpsertTrack(track, out _);
 
+    public List<(long Id, bool FileChanged)> UpsertTracksBatch(IReadOnlyList<TrackRecord> tracks)
+    {
+        var results = new List<(long Id, bool FileChanged)>(tracks.Count);
+        if (tracks.Count == 0)
+            return results;
+
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+            string now = DateTime.UtcNow.ToString("O");
+
+            foreach (var track in tracks)
+                results.Add(UpsertTrackCore(conn, tx, track, now));
+
+            tx.Commit();
+            return results;
+        }
+    }
+
     public long UpsertTrack(TrackRecord track, out bool fileChanged)
     {
         lock (_sync)
         {
             using var conn = OpenConnection();
             using var tx = conn.BeginTransaction();
-
-            string fullPath = Path.GetFullPath(track.Path);
             string now = DateTime.UtcNow.ToString("O");
-            fileChanged = false;
+            var (id, changed) = UpsertTrackCore(conn, tx, track, now);
+            tx.Commit();
+            fileChanged = changed;
+            return id;
+        }
+    }
+
+    private static (long Id, bool FileChanged) UpsertTrackCore(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        TrackRecord track,
+        string now)
+    {
+            string fullPath = Path.GetFullPath(track.Path);
+            bool fileChanged = false;
 
             using (var existingCmd = conn.CreateCommand())
             {
@@ -501,9 +649,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                 delAnalysis.ExecuteNonQuery();
             }
 
-            tx.Commit();
-            return track.Id;
-        }
+            return (track.Id, fileChanged);
     }
 
     public TrackRecord? GetTrackById(long trackId)
@@ -1358,12 +1504,19 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         }
     }
 
-    public void SavePcmPitchEntry(PcmPitchCacheEntry entry)
+    public void SavePcmPitchEntry(PcmPitchCacheEntry entry) => SavePcmPitchEntries([entry]);
+
+    public void SavePcmPitchEntries(IReadOnlyList<PcmPitchCacheEntry> entries)
     {
+        if (entries.Count == 0)
+            return;
+
         lock (_sync)
         {
             using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
             using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO pcm_pitch_cache (
                     cache_key, schema_ver, format, decoder_ver, sample_count, sha256_hex,
@@ -1390,28 +1543,55 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                     manual_ref_speed = excluded.manual_ref_speed,
                     updated_at = excluded.updated_at;
                 """;
-            cmd.Parameters.AddWithValue("$key", entry.CacheKey);
-            cmd.Parameters.AddWithValue("$schema", (long)entry.SampleKey.Schema);
-            cmd.Parameters.AddWithValue("$fmt", (long)entry.SampleKey.Format);
-            cmd.Parameters.AddWithValue("$dec", (long)entry.SampleKey.DecoderVersion);
-            cmd.Parameters.AddWithValue("$cnt", (long)entry.SampleKey.SampleCount);
-            cmd.Parameters.AddWithValue("$sha", entry.SampleKey.Sha256Hex);
-            cmd.Parameters.AddWithValue("$start", (long)entry.RelStart);
-            cmd.Parameters.AddWithValue("$hloop", entry.HasLoop ? 1 : 0);
-            cmd.Parameters.AddWithValue("$loop", (long)entry.RelLoop);
-            cmd.Parameters.AddWithValue("$src", (long)entry.Source);
-            cmd.Parameters.AddWithValue("$aver", (long)entry.AnalysisVersion);
-            cmd.Parameters.AddWithValue("$aoff", (long)entry.AnalysisOffset);
-            cmd.Parameters.AddWithValue("$acnt", (long)entry.AnalysisCount);
-            cmd.Parameters.AddWithValue("$hpitch", entry.HasPitch ? 1 : 0);
-            cmd.Parameters.AddWithValue("$cps", double.IsFinite(entry.CyclesPerSample) ? entry.CyclesPerSample : 0.0);
-            cmd.Parameters.AddWithValue("$hper", entry.HasPeriodicity ? 1 : 0);
-            cmd.Parameters.AddWithValue("$per", double.IsFinite(entry.Periodicity) ? entry.Periodicity : 0.0);
-            cmd.Parameters.AddWithValue("$mcps", entry.ManualCyclesPerSample.HasValue ? entry.ManualCyclesPerSample.Value : DBNull.Value);
-            cmd.Parameters.AddWithValue("$mhz", entry.ManualRefHz.HasValue ? entry.ManualRefHz.Value : DBNull.Value);
-            cmd.Parameters.AddWithValue("$mspd", entry.ManualRefSpeed.HasValue ? entry.ManualRefSpeed.Value : DBNull.Value);
-            cmd.Parameters.AddWithValue("$at", entry.UpdatedAt);
-            cmd.ExecuteNonQuery();
+            var pKey = cmd.Parameters.Add("$key", SqliteType.Text);
+            var pSchema = cmd.Parameters.Add("$schema", SqliteType.Integer);
+            var pFmt = cmd.Parameters.Add("$fmt", SqliteType.Integer);
+            var pDec = cmd.Parameters.Add("$dec", SqliteType.Integer);
+            var pCnt = cmd.Parameters.Add("$cnt", SqliteType.Integer);
+            var pSha = cmd.Parameters.Add("$sha", SqliteType.Text);
+            var pStart = cmd.Parameters.Add("$start", SqliteType.Integer);
+            var pHloop = cmd.Parameters.Add("$hloop", SqliteType.Integer);
+            var pLoop = cmd.Parameters.Add("$loop", SqliteType.Integer);
+            var pSrc = cmd.Parameters.Add("$src", SqliteType.Integer);
+            var pAver = cmd.Parameters.Add("$aver", SqliteType.Integer);
+            var pAoff = cmd.Parameters.Add("$aoff", SqliteType.Integer);
+            var pAcnt = cmd.Parameters.Add("$acnt", SqliteType.Integer);
+            var pHpitch = cmd.Parameters.Add("$hpitch", SqliteType.Integer);
+            var pCps = cmd.Parameters.Add("$cps", SqliteType.Real);
+            var pHper = cmd.Parameters.Add("$hper", SqliteType.Integer);
+            var pPer = cmd.Parameters.Add("$per", SqliteType.Real);
+            var pMcps = cmd.Parameters.Add("$mcps", SqliteType.Real);
+            var pMhz = cmd.Parameters.Add("$mhz", SqliteType.Real);
+            var pMspd = cmd.Parameters.Add("$mspd", SqliteType.Real);
+            var pAt = cmd.Parameters.Add("$at", SqliteType.Text);
+
+            foreach (var entry in entries)
+            {
+                pKey.Value = entry.CacheKey;
+                pSchema.Value = (long)entry.SampleKey.Schema;
+                pFmt.Value = (long)entry.SampleKey.Format;
+                pDec.Value = (long)entry.SampleKey.DecoderVersion;
+                pCnt.Value = (long)entry.SampleKey.SampleCount;
+                pSha.Value = entry.SampleKey.Sha256Hex;
+                pStart.Value = (long)entry.RelStart;
+                pHloop.Value = entry.HasLoop ? 1 : 0;
+                pLoop.Value = (long)entry.RelLoop;
+                pSrc.Value = (long)entry.Source;
+                pAver.Value = (long)entry.AnalysisVersion;
+                pAoff.Value = (long)entry.AnalysisOffset;
+                pAcnt.Value = (long)entry.AnalysisCount;
+                pHpitch.Value = entry.HasPitch ? 1 : 0;
+                pCps.Value = double.IsFinite(entry.CyclesPerSample) ? entry.CyclesPerSample : 0.0;
+                pHper.Value = entry.HasPeriodicity ? 1 : 0;
+                pPer.Value = double.IsFinite(entry.Periodicity) ? entry.Periodicity : 0.0;
+                pMcps.Value = entry.ManualCyclesPerSample.HasValue ? entry.ManualCyclesPerSample.Value : DBNull.Value;
+                pMhz.Value = entry.ManualRefHz.HasValue ? entry.ManualRefHz.Value : DBNull.Value;
+                pMspd.Value = entry.ManualRefSpeed.HasValue ? entry.ManualRefSpeed.Value : DBNull.Value;
+                pAt.Value = entry.UpdatedAt;
+                cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
         }
     }
 

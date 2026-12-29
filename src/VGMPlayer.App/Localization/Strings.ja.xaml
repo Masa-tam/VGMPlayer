@@ -119,6 +119,9 @@
     <sys:String x:Key="Str_Set_Language">表示言語</sys:String>
     <sys:String x:Key="Str_Set_LangAuto">自動（OS の表示言語に追従）</sys:String>
     <sys:String x:Key="Str_Set_MinToTray">「×」ボタンで終了せずタスクトレイに格納する</sys:String>
+    <sys:String x:Key="Str_Set_PcmPitchEstimation">PCM 音程推定・手動補正を有効にする（C140 / MultiPCM・実験的）</sys:String>
+    <sys:String x:Key="Str_Set_DbBackup">DB バックアップ作成...</sys:String>
+    <sys:String x:Key="Str_Set_OpenDataFolder">データフォルダを開く</sys:String>
     <sys:String x:Key="Str_Set_PlaybackDefaults">再生 / ループ既定値</sys:String>
     <sys:String x:Key="Str_Set_LoopMode">ループモード</sys:String>
     <sys:String x:Key="Str_Set_LoopAuto">AUTO (ヘッダー準拠)</sys:String>

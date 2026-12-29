@@ -311,17 +311,20 @@ public static class LibraryScanner
         VgmProgramInfo? prog = formatInfo.Format.IsProgramFormat() && player.TryGetProgramInfo(out var p) ? p : null;
         VgmCatalogInfo? catalog = formatInfo.Format.IsProgramFormat() && player.TryGetCatalog(out var c) ? c : null;
 
+        var batch = new List<TrackRecord>();
         for (uint s = startSong; s <= endSong; s++)
         {
-            var rec = BuildTrackRecord(
+            batch.Add(BuildTrackRecord(
                 fullPath, fi, data, player, formatInfo, info, chips, warningCount,
-                prog, catalog, subsong: (int)s, titleOverride: null, durationMsOverride: null, fadeMsOverride: null);
-            long id = db.UpsertTrack(rec, out bool fileChanged);
-            ids.Add(id);
-            onTrackImported?.Invoke(id, fileChanged);
-
+                prog, catalog, subsong: (int)s, titleOverride: null, durationMsOverride: null, fadeMsOverride: null));
             if (s == uint.MaxValue)
                 break;
+        }
+        var upserted = db.UpsertTracksBatch(batch);
+        foreach (var (id, fileChanged) in upserted)
+        {
+            ids.Add(id);
+            onTrackImported?.Invoke(id, fileChanged);
         }
         return ids;
     }
@@ -337,6 +340,21 @@ public static class LibraryScanner
     {
         var files = ExpandPaths(inputPaths);
         var trackIds = new List<long>(files.Count);
+        var pendingBatch = new List<TrackRecord>(64);
+        const int MaxBatchSize = 50;
+
+        void FlushBatch()
+        {
+            if (pendingBatch.Count == 0)
+                return;
+            var upserted = db.UpsertTracksBatch(pendingBatch);
+            pendingBatch.Clear();
+            foreach (var (id, fileChanged) in upserted)
+            {
+                trackIds.Add(id);
+                onTrackImported?.Invoke(id, fileChanged);
+            }
+        }
 
         for (int i = 0; i < files.Count; i++)
         {
@@ -346,14 +364,14 @@ public static class LibraryScanner
             {
                 var records = ScanFileTracks(file, parseMode);
                 if (records.Count > 1)
-                    db.RemoveUnreferencedContainerTrack(file);
-
-                foreach (var record in records)
                 {
-                    long id = db.UpsertTrack(record, out bool fileChanged);
-                    trackIds.Add(id);
-                    onTrackImported?.Invoke(id, fileChanged);
+                    FlushBatch();
+                    db.RemoveUnreferencedContainerTrack(file);
                 }
+
+                pendingBatch.AddRange(records);
+                if (pendingBatch.Count >= MaxBatchSize)
+                    FlushBatch();
             }
             catch (Exception ex)
             {
@@ -362,6 +380,7 @@ public static class LibraryScanner
             progress?.Report((i + 1, files.Count, Path.GetFileName(file)));
         }
 
+        FlushBatch();
         return trackIds;
     }
 

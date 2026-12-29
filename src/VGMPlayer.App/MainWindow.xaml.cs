@@ -150,8 +150,38 @@ public partial class MainWindow : Window
         _uiTimer.Start();
 
         SourceInitialized += (_, _) => InitializeInteropServices();
+        ContentRendered += MainWindow_ContentRendered;
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
+    }
+
+    private void MainWindow_ContentRendered(object? sender, EventArgs e)
+    {
+        ContentRendered -= MainWindow_ContentRendered;
+        if (_db.LastMigration is not { } mig)
+            return;
+
+        string clearedLineJa = mig.ClearedAutoPcmPitchCount > 0
+            ? $"\n• 不要になった PCM 自動推定キャッシュ {mig.ClearedAutoPcmPitchCount} 件を削除しました（手動補正データがある場合は保持）。"
+            : string.Empty;
+        string clearedLineEn = mig.ClearedAutoPcmPitchCount > 0
+            ? $"\n• Cleared {mig.ClearedAutoPcmPitchCount} automatic PCM pitch cache entries (manual overrides were preserved)."
+            : string.Empty;
+        string backupLineJa = !string.IsNullOrEmpty(mig.BackupPath)
+            ? $"\n\n移行前バックアップ:\n{mig.BackupPath}\n（旧バージョンへ戻す場合は、アプリを終了して上記ファイルを vgmplayer.db にリネームしてください。）"
+            : string.Empty;
+        string backupLineEn = !string.IsNullOrEmpty(mig.BackupPath)
+            ? $"\n\nPre-migration backup:\n{mig.BackupPath}\n(To downgrade to an older version, close the app and rename this backup back to vgmplayer.db.)"
+            : string.Empty;
+
+        MessageBox.Show(
+            this,
+            AppLanguage.T(
+                $"データベースを更新しました（v{mig.FromVersion} → v{mig.ToVersion}）。{clearedLineJa}\n\nこのデータベースは旧バージョンの VGMPlayer では開けません。{backupLineJa}",
+                $"The database has been upgraded (v{mig.FromVersion} → v{mig.ToVersion}).{clearedLineEn}\n\nThis upgraded database cannot be opened by older versions of VGMPlayer.{backupLineEn}"),
+            AppLanguage.T("データベース更新のお知らせ", "Database Upgraded"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
     }
 
     private void InitializeInteropServices()
@@ -242,6 +272,7 @@ public partial class MainWindow : Window
     {
         _engine.ConfigureAudioOutput(_settings.AudioDeviceId, _settings.SampleRate, _settings.BufferLatencyMs);
         _engine.SetLoudnessSettings(_settings.LoudnessEnabled, _settings.TargetLufs, _settings.MaxBoostDb);
+        _engine.SetPcmPitchEstimationEnabled(_settings.PcmPitchEstimationEnabled);
         _engine.SetMasterVolume(_settings.MasterVolume);
         _engine.SetEqConfiguration(_settings.ToEqConfiguration());
         _engine.SetChipTapPoint(_settings.ChipMixerTapPoint);
@@ -554,7 +585,7 @@ public partial class MainWindow : Window
         UpdateChipBalanceStatusUi(snap.CurrentFilePath);
 
         string sig = string.Join("|", snap.Chips.Select(c =>
-            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{(c.SupportsVoices ? 1 : 0)}:{(c.SupportsPeaks ? 1 : 0)}:{(c.IsPeakOnlyVoices ? 1 : 0)}:{c.Voices?.Count ?? 0}:{(c.Voices?.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm) == true ? 1 : 0)}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
+            $"{c.Key.Chip:X2}:{c.Key.Instance}:{c.CoreId}:{(c.SupportsVoices ? 1 : 0)}:{(c.SupportsPeaks ? 1 : 0)}:{(c.IsPeakOnlyVoices ? 1 : 0)}:{c.Voices?.Count ?? 0}:{(c.Voices?.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm) == true ? 1 : 0)}:{(_settings.PcmPitchEstimationEnabled ? 1 : 0)}:{(_settings.ChipMixerShowWaveform ? 1 : 0)}:{(_settings.ChipMixerShowKeyboard ? 1 : 0)}"));
         if (sig != _chipMixerSignature)
         {
             _chipMixerSignature = sig;
@@ -728,7 +759,7 @@ public partial class MainWindow : Window
                     var voiceList = new StackPanel { Margin = new Thickness(2, 4, 2, 0) };
 
                     string chipDisplay = $"{chip.DisplayName} #{chip.Key.Instance}";
-                    bool showPcmCol = chip.Voices.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm);
+                    bool showPcmCol = _settings.PcmPitchEstimationEnabled && chip.Voices.Any(v => v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm);
                     foreach (var v in chip.Voices)
                     {
                         var vRow = new Grid { Height = 20, Margin = new Thickness(0, 1, 0, 1) };
@@ -807,7 +838,7 @@ public partial class MainWindow : Window
                             Margin = new Thickness(0, 0, 3, 0),
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
-                            Visibility = isPcmRow ? Visibility.Visible : Visibility.Hidden,
+                            Visibility = showPcmCol && isPcmRow ? Visibility.Visible : Visibility.Collapsed,
                             IsEnabled = false,
                             Opacity = 0.35,
                             ToolTip = AppLanguage.T("この PCM 素材の基準音程を手動補正", "Manually override reference pitch for this PCM sample"),
@@ -1057,7 +1088,7 @@ public partial class MainWindow : Window
                                 vr.LevelBar.Foreground = (Brush)FindResource("AccentBrush");
                             }
                         }
-                        if (v.IsPcmVoice && v.PcmCacheKey is not null && v.PcmSampleKey is not null)
+                        if (_settings.PcmPitchEstimationEnabled && v.IsPcmVoice && v.PcmCacheKey is not null && v.PcmSampleKey is not null)
                         {
                             if (v.PcmSpeed > 0.0 || vr.LastPcmVoice is null ||
                                 !string.Equals(vr.LastPcmVoice.PcmCacheKey, v.PcmCacheKey, StringComparison.Ordinal))
@@ -1066,7 +1097,7 @@ public partial class MainWindow : Window
                             }
                         }
 
-                        bool isPcmVoiceRow = v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm;
+                        bool isPcmVoiceRow = _settings.PcmPitchEstimationEnabled && (v.IsPcmVoice || v.Kind == VgmVoiceKind.Pcm);
                         if (isPcmVoiceRow)
                         {
                             bool canEdit = vr.LastPcmVoice is not null;
@@ -1078,9 +1109,9 @@ public partial class MainWindow : Window
                             if (Math.Abs(vr.PcmEditBtn.Opacity - targetOpacity) > 0.01)
                                 vr.PcmEditBtn.Opacity = targetOpacity;
                         }
-                        else if (vr.PcmEditBtn.Visibility != Visibility.Hidden)
+                        else if (vr.PcmEditBtn.Visibility != Visibility.Collapsed)
                         {
-                            vr.PcmEditBtn.Visibility = Visibility.Hidden;
+                            vr.PcmEditBtn.Visibility = Visibility.Collapsed;
                         }
 
                         if (vr.MuteBtn.IsChecked != v.Mute)
@@ -2056,7 +2087,7 @@ public partial class MainWindow : Window
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new SettingsDialog(_settings) { Owner = this };
+        var dlg = new SettingsDialog(_settings, _db) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             _isDark = !string.Equals(_settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);

@@ -12,7 +12,7 @@
 - **プレイリスト管理**: 複数プレイリスト、重複登録可、D&D による登録＋追加および並び替え、`.m3u` / `.m3u8` インポート・エクスポート（UTF-8 / 相対パス優先、拡張 M3U/M3U8 のサブソング・時間指定対応）
 - **音量管理（ラウドネス）**: ITU-R BS.1770-4 / EBU R128 準拠の自動事前解析・キャッシュ（進捗バー・現在解析曲表示、手動再解析／ファイル追加の優先キュー、曲単位 / プレイリスト単位切替可、全チップのコアバージョン込みで自動再解析・破損修復・途中終了後再開対応、目標既定 `-18.0 LUFS`、曲単位オーバーライド可、最大ブースト `+12.0 dB`）、`-1.0 dBTP` True Peak リミッター
 - **15 バンドグラフィック EQ**: ISO 2/3 オクターブ（`25 Hz 〜 16 kHz`, `±12 dB`）、手動プリアンプ＋自動ヘッドルーム調整、複数プリセット保存・管理
-- **表示 & チップ制御**: SkiaSharp による左右ピークレベルメーター・FFT スペクトラムアナライザー・リアルタイム波形・LUFS 数値表示、チップ別オシロスコープ & ピークホールド/dB メーター、リアルタイム鍵盤表示、`BEFORE`/`AFTER` タップ切替、レジスタ/DAC アクティビティ LED、全 25 コアの Voice 音階・セント・PAN 状態表示（制御対応 7 コアは個別 M/S）、**Voice Peak（50/51 コア対応、Expander 展開時のみ有効化する軽量観測）**、C140 / MultiPCM の PCM 音程推定・永続キャッシュ・手動補正（RF5C68/164 は速度・位置表示）、曲別ミキサーバランス保存 & 一括リセット
+- **表示 & チップ制御**: SkiaSharp による左右ピークレベルメーター・FFT スペクトラムアナライザー・リアルタイム波形・LUFS 数値表示、チップ別オシロスコープ & ピークホールド/dB メーター、リアルタイム鍵盤表示、`BEFORE`/`AFTER` タップ切替、レジスタ/DAC アクティビティ LED、全 25 コアの Voice 音階・セント・PAN 状態表示（制御対応 7 コアは個別 M/S）、**Voice Peak（50/51 コア対応、Expander 展開時のみ有効化する軽量観測）**、C140 / MultiPCM の PCM 音程推定・永続キャッシュ・手動補正（実験的機能・設定画面で有効化、既定 OFF。RF5C68/164 は速度・位置表示）、曲別ミキサーバランス保存 & 一括リセット
 - **ループ・フェード・外部音色 / ROM**: `AUTO`（VGM ヘッダー `0x7E`/`0x7F` 準拠）/ 回数指定 / 無期限ループ、ループ先頭へ戻って指定秒数フェードアウト、`compat` 既定 / `strict` 切替、OPNA リズム ROM（任意 CRC32 照合）・YMF278B (OPL4) 外部 2 MiB 波形 ROM（任意 CRC32 照合・曲内 `0x84` 自動優先）・YM2413/VRC7 外部音色・標準コア選択
 - **その他**: 単曲 WAV 出力（S16/F32、DSP 反映 ON/OFF、チップ別制御反映個別 ON/OFF、自前 RIFF WAV ライター）、WASAPI 出力デバイス・遅延・サンプルレート設定、ダーク/ライトテーマ、グローバルメディアキー、タスクトレイ常駐
 
@@ -69,7 +69,7 @@ Debug ビルド（`#if DEBUG`）では、保存設定を書き換えずに英語
 
 ### データ保存先・アンインストール
 
-- 設定およびライブラリデータベースは `%LocalAppData%\VGMPlayer\vgmplayer.db` に保存されます（レジストリは使用しません）。
+- 設定およびライブラリデータベースは `%LocalAppData%\VGMPlayer\vgmplayer.db` に保存されます（レジストリは使用しません）。データベーススキーマ更新時は移行前の自動バックアップを同フォルダに作成し、設定画面から手動バックアップ作成・フォルダ表示も行えます。
 - 登録した元の VGM / VGZ ファイルは変更・コピーしません。
 - アンインストールする場合は、展開したフォルダと `%LocalAppData%\VGMPlayer` を削除してください。
 
@@ -93,7 +93,7 @@ A Windows 10/11 x64 GUI chiptune player powered by `libvgmplay` v1.2.0-rc.1 (`vg
 - **Playlist Management**: Multiple playlists, duplicate entries allowed, drag & drop import/add and reordering, `.m3u` / `.m3u8` import/export (UTF-8, relative paths preferred, extended M3U/M3U8 subsong and duration metadata supported).
 - **Loudness Normalization**: Automatic background ITU-R BS.1770-4 / EBU R128 analysis and caching (progress bar and current track readout, priority queue for manual re-analysis and file additions, global Track / Playlist scope toggle, automatic invalidation on sound core version updates, corrupt cache repair and shutdown resume, default `-18.0 LUFS` target with per-track override, `+12.0 dB` max boost), plus `-1.0 dBTP` True Peak limiter.
 - **15-Band Graphic EQ**: ISO 2/3-octave (`25 Hz – 16 kHz`, `±12 dB`), manual preamp with automatic headroom compensation, and preset management.
-- **Visualizers & Chip Control**: SkiaSharp stereo peak meter, FFT spectrum analyzer, real-time waveform, LUFS readout, per-chip oscilloscope and peak-hold/dB meter, real-time piano keyboard, `BEFORE`/`AFTER` tap toggle, register/DAC activity LEDs, 25-core Voice note/cents/PAN monitor (7 cores with per-voice Mute/Solo), **Voice Peak metering (50/51 cores, lazily enabled only while the channel expander is open)**, C140 / MultiPCM sample pitch estimation with persistent cache and manual override (RF5C68/164 rate/position readout), per-track saved chip balance and one-click reset.
+- **Visualizers & Chip Control**: SkiaSharp stereo peak meter, FFT spectrum analyzer, real-time waveform, LUFS readout, per-chip oscilloscope and peak-hold/dB meter, real-time piano keyboard, `BEFORE`/`AFTER` tap toggle, register/DAC activity LEDs, 25-core Voice note/cents/PAN monitor (7 cores with per-voice Mute/Solo), **Voice Peak metering (50/51 cores, lazily enabled only while the channel expander is open)**, C140 / MultiPCM sample pitch estimation with persistent cache and manual override (experimental opt-in in Settings, disabled by default; RF5C68/164 rate/position readout), per-track saved chip balance and one-click reset.
 - **Loops, Fade & External Banks / ROM**: `AUTO` (VGM header `0x7E`/`0x7F`) / fixed repeat / unbounded loops, loop-wrap fade-out, `compat` (default) / `strict` toggle, OPNA rhythm ROM (optional CRC32 check), YMF278B (OPL4) external 2 MiB wave ROM (optional CRC32 check; embedded `0x84` ROMs are automatically preserved), YM2413/VRC7 external banks, and standard core selection.
 - **Utilities**: Single-track WAV export (S16/F32, optional DSP and per-chip controls, custom RIFF WAV writer), WASAPI output device/latency/sample-rate settings, dark/light themes, global media keys, and system tray support.
 
@@ -150,7 +150,7 @@ Debug builds (`#if DEBUG`) include temporary overrides that do not alter saved s
 
 #### Data Storage & Uninstall
 
-- Settings and the library database are stored at `%LocalAppData%\VGMPlayer\vgmplayer.db` (no registry entries are written).
+- Settings and the library database are stored at `%LocalAppData%\VGMPlayer\vgmplayer.db` (no registry entries are written). Schema upgrades automatically create a pre-migration backup in the same folder, and manual backup / folder shortcuts are available in Settings.
 - Original VGM / VGZ files are never modified or copied.
 - To uninstall, delete the extracted application folder and `%LocalAppData%\VGMPlayer`.
 

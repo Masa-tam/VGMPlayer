@@ -84,6 +84,7 @@ public sealed class PlaybackEngine : IDisposable
     private double _maxBoostDb = 12.0;
     private float _masterVolume = 1.0f;
     private VgmTapPoint _chipTapPoint = VgmTapPoint.After;
+    private bool _pcmPitchEstimationEnabled;
 
     private VisualizerSnapshot _snapshot;
 
@@ -332,6 +333,32 @@ public sealed class PlaybackEngine : IDisposable
                 }
             }
 
+            PublishSnapshot(force: true);
+        });
+    }
+
+    public void SetPcmPitchEstimationEnabled(bool enabled)
+    {
+        Enqueue(() =>
+        {
+            if (_pcmPitchEstimationEnabled == enabled)
+                return;
+            _pcmPitchEstimationEnabled = enabled;
+            if (!enabled)
+            {
+                foreach (var t in _tracks)
+                {
+                    foreach (var v in t.Voices)
+                    {
+                        v.CachedSampleKey = null;
+                        v.LastTrigger = 0;
+                        v.LastMaterial = 0;
+                    }
+                }
+                _visualQueue.Clear();
+                _displayedVisualFrame = null;
+                _lastVisualCaptureFrame = _generatedFrame;
+            }
             PublishSnapshot(force: true);
         });
     }
@@ -1254,7 +1281,10 @@ public sealed class PlaybackEngine : IDisposable
                             if (pf.HasFlag(VgmPcmValidFields.Speed) && double.IsFinite(ticket.State.Speed))
                                 pcmSpeed = ticket.State.Speed;
 
-                            if (pf.HasFlag(VgmPcmValidFields.Complete) && ticket.State.Length > 0)
+                            if (_pcmPitchEstimationEnabled &&
+                                _pcmPitchService is not null &&
+                                pf.HasFlag(VgmPcmValidFields.Complete) &&
+                                ticket.State.Length > 0)
                             {
                                 bool keyChanged = (v.CachedSampleKey is null && v.LastTrigger == 0 && v.LastMaterial == 0)
                                     || v.LastTrigger != ticket.State.Trigger

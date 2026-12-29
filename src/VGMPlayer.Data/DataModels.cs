@@ -21,6 +21,7 @@ public sealed class AppSettings
     public string Theme { get; set; } = "Dark";
     public string UiLanguage { get; set; } = "Auto";
     public bool MinimizeToTrayOnClose { get; set; }
+    public bool PcmPitchEstimationEnabled { get; set; }
     public bool ChipMixerShowWaveform { get; set; } = true;
     public bool ChipMixerShowKeyboard { get; set; } = true;
     public VgmTapPoint ChipMixerTapPoint { get; set; } = VgmTapPoint.After;
@@ -50,6 +51,7 @@ public sealed class AppSettings
         Theme = Theme,
         UiLanguage = UiLanguage,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        PcmPitchEstimationEnabled = PcmPitchEstimationEnabled,
         ChipMixerShowWaveform = ChipMixerShowWaveform,
         ChipMixerShowKeyboard = ChipMixerShowKeyboard,
         ChipMixerTapPoint = ChipMixerTapPoint,

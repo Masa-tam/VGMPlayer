@@ -685,7 +685,7 @@ public sealed class VgmPlayerTests : IDisposable
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(4L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(5L, Convert.ToInt64(cmd.ExecuteScalar()));
 
             using var tbl = conn.CreateCommand();
             tbl.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='pcm_pitch_cache';";
@@ -2108,6 +2108,154 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal("en", defaults.Clone().UiLanguage);
         db.SaveSettings(defaults);
         Assert.Equal("en", db.LoadSettings().UiLanguage);
+    }
+
+    [Fact]
+    public void Database_MigratesV4ToV5_CreatesBackupAndClearsAutoPcmPitchOnly()
+    {
+        string dbPath = Path.Combine(_tempDir, "migrate_v4_v5.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    path TEXT NOT NULL,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    mtime_utc TEXT NOT NULL DEFAULT '',
+                    vgm_version INTEGER NOT NULL DEFAULT 0,
+                    ticks INTEGER NOT NULL DEFAULT 0,
+                    loop_ticks INTEGER NOT NULL DEFAULT 0,
+                    title_en TEXT NOT NULL DEFAULT '',
+                    title_jp TEXT NOT NULL DEFAULT '',
+                    game_en TEXT NOT NULL DEFAULT '',
+                    game_jp TEXT NOT NULL DEFAULT '',
+                    system_en TEXT NOT NULL DEFAULT '',
+                    system_jp TEXT NOT NULL DEFAULT '',
+                    author_en TEXT NOT NULL DEFAULT '',
+                    author_jp TEXT NOT NULL DEFAULT '',
+                    release_date TEXT NOT NULL DEFAULT '',
+                    creator TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    warning_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'Ok',
+                    added_at TEXT NOT NULL,
+                    format_id INTEGER NOT NULL DEFAULT 1,
+                    subsong INTEGER NOT NULL DEFAULT -1,
+                    song_count INTEGER NOT NULL DEFAULT 1,
+                    default_song INTEGER NOT NULL DEFAULT 0,
+                    first_song INTEGER NOT NULL DEFAULT 0,
+                    last_song INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    fade_ms INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(path, subsong)
+                );
+                CREATE TABLE pcm_pitch_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    schema_ver INTEGER NOT NULL,
+                    format INTEGER NOT NULL,
+                    decoder_ver INTEGER NOT NULL,
+                    sample_count INTEGER NOT NULL,
+                    sha256_hex TEXT NOT NULL,
+                    rel_start INTEGER NOT NULL,
+                    has_loop INTEGER NOT NULL,
+                    rel_loop INTEGER NOT NULL,
+                    source INTEGER NOT NULL,
+                    analysis_ver INTEGER NOT NULL,
+                    analysis_offset INTEGER NOT NULL,
+                    analysis_count INTEGER NOT NULL,
+                    has_pitch INTEGER NOT NULL,
+                    cycles_per_sample REAL NOT NULL,
+                    has_periodicity INTEGER NOT NULL,
+                    periodicity REAL NOT NULL,
+                    manual_cycles REAL,
+                    manual_ref_hz REAL,
+                    manual_ref_speed REAL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO pcm_pitch_cache VALUES ('auto1', 1, 2, 1, 100, 'aa', 0, 0, 0, 3, 1, 0, 100, 1, 0.02, 1, 0.9, NULL, NULL, NULL, '2026-01-01');
+                INSERT INTO pcm_pitch_cache VALUES ('auto2', 1, 2, 1, 200, 'bb', 0, 0, 0, 3, 1, 0, 200, 1, 0.03, 1, 0.8, NULL, NULL, NULL, '2026-01-01');
+                INSERT INTO pcm_pitch_cache VALUES ('man1',  1, 2, 1, 300, 'cc', 0, 0, 0, 3, 1, 0, 300, 1, 0.04, 1, 0.7, 0.0275, 440.0, 16000.0, '2026-01-01');
+                PRAGMA user_version = 4;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var db = new VgmDatabase(dbPath))
+        {
+            Assert.NotNull(db.LastMigration);
+            Assert.Equal(4, db.LastMigration!.FromVersion);
+            Assert.Equal(5, db.LastMigration.ToVersion);
+            Assert.Equal(2, db.LastMigration.ClearedAutoPcmPitchCount);
+            Assert.NotNull(db.LastMigration.BackupPath);
+            Assert.True(File.Exists(db.LastMigration.BackupPath));
+
+            // Backup must retain all 3 original v4 rows untouched
+            using (var bConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.LastMigration.BackupPath}"))
+            {
+                bConn.Open();
+                using var bCnt = bConn.CreateCommand();
+                bCnt.CommandText = "SELECT COUNT(*) FROM pcm_pitch_cache;";
+                Assert.Equal(3L, Convert.ToInt64(bCnt.ExecuteScalar()));
+                using var bVer = bConn.CreateCommand();
+                bVer.CommandText = "PRAGMA user_version;";
+                Assert.Equal(4L, Convert.ToInt64(bVer.ExecuteScalar()));
+            }
+
+            // Upgraded v5 DB keeps only manual row, with auto-estimation columns cleared
+            var entries = db.LoadAllPcmPitchEntries();
+            Assert.Single(entries);
+            Assert.Equal("man1", entries[0].CacheKey);
+            Assert.Equal(0.0275, entries[0].ManualCyclesPerSample!.Value, 6);
+            Assert.False(entries[0].HasPitch);
+            Assert.Equal(0.0, entries[0].CyclesPerSample);
+            Assert.Equal(0u, entries[0].AnalysisVersion);
+            Assert.False(entries[0].HasPeriodicity);
+        }
+
+        // Reopening v5 DB produces no migration notice
+        using (var reopened = new VgmDatabase(dbPath))
+        {
+            Assert.Null(reopened.LastMigration);
+        }
+    }
+
+    [Fact]
+    public void Database_RejectsNewerSchemaVersion_AndSupportsBackupAndBatchUpsert()
+    {
+        string futureDbPath = Path.Combine(_tempDir, "future.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={futureDbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version = 999;";
+            cmd.ExecuteNonQuery();
+        }
+        Assert.Throws<InvalidOperationException>(() => new VgmDatabase(futureDbPath));
+
+        string dbPath = Path.Combine(_tempDir, "batch.db");
+        using var db = new VgmDatabase(dbPath);
+        var settings = db.LoadSettings();
+        Assert.False(settings.PcmPitchEstimationEnabled);
+        settings.PcmPitchEstimationEnabled = true;
+        Assert.True(settings.Clone().PcmPitchEstimationEnabled);
+        db.SaveSettings(settings);
+        Assert.True(db.LoadSettings().PcmPitchEstimationEnabled);
+
+        var res = db.UpsertTracksBatch([
+            new TrackRecord { Path = Path.Combine(_tempDir, "b1.vgm"), TitleEn = "Batch 1" },
+            new TrackRecord { Path = Path.Combine(_tempDir, "b2.vgm"), TitleEn = "Batch 2" },
+        ]);
+        Assert.Equal(2, res.Count);
+        Assert.Equal(2, db.SearchTracks(new TrackSearchQuery()).Count);
+
+        string manualBackup = Path.Combine(_tempDir, "manual-backup.db");
+        string savedPath = db.CreateBackup(manualBackup);
+        Assert.Equal(Path.GetFullPath(manualBackup), savedPath);
+        Assert.True(File.Exists(savedPath));
+        using var backupDb = new VgmDatabase(savedPath);
+        Assert.Equal(2, backupDb.SearchTracks(new TrackSearchQuery()).Count);
     }
 
     [Fact]

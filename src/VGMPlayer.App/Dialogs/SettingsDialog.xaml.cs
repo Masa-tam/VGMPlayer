@@ -13,12 +13,16 @@ namespace VGMPlayer.App.Dialogs;
 public partial class SettingsDialog : Window
 {
     private readonly AppSettings _settings;
+    private readonly VgmDatabase? _db;
     private readonly List<(uint ChipId, ComboBox Combo)> _coreCombos = [];
 
-    public SettingsDialog(AppSettings settings)
+    public SettingsDialog(AppSettings settings, VgmDatabase? db = null)
     {
         InitializeComponent();
         _settings = settings;
+        _db = db;
+        if (_db is null)
+            DbActionsPanel.Visibility = Visibility.Collapsed;
         LoadFromSettings();
     }
 
@@ -35,6 +39,7 @@ public partial class SettingsDialog : Window
         SelectByTag(ThemeCombo, _settings.Theme);
         SelectByTag(LanguageCombo, _settings.UiLanguage);
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
+        PcmPitchEstimationCheck.IsChecked = _settings.PcmPitchEstimationEnabled;
 
         SelectByTag(LoopModeCombo, _settings.DefaultLoopMode.ToString());
         RepeatsBox.Text = _settings.DefaultRepeats.ToString(CultureInfo.InvariantCulture);
@@ -212,6 +217,7 @@ public partial class SettingsDialog : Window
         _settings.Theme = GetSelectedTag(ThemeCombo, "Dark");
         _settings.UiLanguage = GetSelectedTag(LanguageCombo, "Auto");
         _settings.MinimizeToTrayOnClose = MinimizeToTrayCheck.IsChecked == true;
+        _settings.PcmPitchEstimationEnabled = PcmPitchEstimationCheck.IsChecked == true;
 
         _settings.DefaultLoopMode = Enum.Parse<LoopModeSetting>(GetSelectedTag(LoopModeCombo, "Auto"));
         _settings.DefaultRepeats = repeats;
@@ -270,6 +276,62 @@ public partial class SettingsDialog : Window
         var dlg = new OpenFileDialog { Filter = filter };
         if (dlg.ShowDialog(this) == true)
             target.Text = dlg.FileName;
+    }
+
+    private void BackupDatabase_Click(object sender, RoutedEventArgs e)
+    {
+        if (_db is null)
+            return;
+
+        string defaultName = $"vgmplayer-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db";
+        var dlg = new SaveFileDialog
+        {
+            Title = AppLanguage.T("データベースのバックアップ保存先", "Save Database Backup"),
+            Filter = AppLanguage.T("SQLite データベース (*.db)|*.db|すべて|*.*", "SQLite Database (*.db)|*.db|All Files|*.*"),
+            FileName = defaultName,
+            InitialDirectory = System.IO.Path.GetDirectoryName(_db.DatabasePath) ?? string.Empty,
+        };
+        if (dlg.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            string saved = _db.CreateBackup(dlg.FileName);
+            MessageBox.Show(this,
+                AppLanguage.T($"バックアップを作成しました:\n{saved}", $"Backup created:\n{saved}"),
+                Title, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                AppLanguage.T($"バックアップの作成に失敗しました:\n{ex.Message}", $"Failed to create backup:\n{ex.Message}"),
+                Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_db is null)
+            return;
+
+        string? dir = System.IO.Path.GetDirectoryName(_db.DatabasePath);
+        if (string.IsNullOrEmpty(dir) || !System.IO.Directory.Exists(dir))
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                AppLanguage.T($"フォルダを開けませんでした:\n{ex.Message}", $"Failed to open folder:\n{ex.Message}"),
+                Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ShowInvalid(string msg) => MessageBox.Show(this, msg, AppLanguage.T("入力エラー", "Input Error"), MessageBoxButton.OK, MessageBoxImage.Warning);

@@ -28,6 +28,11 @@ public interface IPcmPitchCacheStore
 {
     IReadOnlyList<PcmPitchCacheEntry> LoadAllPcmPitchEntries();
     void SavePcmPitchEntry(PcmPitchCacheEntry entry);
+    void SavePcmPitchEntries(IReadOnlyList<PcmPitchCacheEntry> entries)
+    {
+        foreach (var entry in entries)
+            SavePcmPitchEntry(entry);
+    }
 }
 
 /// <summary>
@@ -282,11 +287,30 @@ public sealed class PcmPitchService : IDisposable
     private void RunLoop()
     {
         var token = _cts.Token;
+        var pendingWrites = new List<PcmPitchCacheEntry>(16);
+        long firstPendingTick = 0;
+        const int MaxBatchSize = 16;
+        const long MaxBatchDelayMs = 250;
+
         while (!token.IsCancellationRequested)
         {
             if (!_queue.TryDequeue(out var item))
             {
-                _signal.WaitOne(250);
+                if (pendingWrites.Count > 0)
+                {
+                    long elapsed = Environment.TickCount64 - firstPendingTick;
+                    if (elapsed >= MaxBatchDelayMs)
+                    {
+                        FlushPendingWrites(pendingWrites);
+                        continue;
+                    }
+                    int waitMs = (int)Math.Clamp(MaxBatchDelayMs - elapsed, 10, 250);
+                    _signal.WaitOne(waitMs);
+                }
+                else
+                {
+                    _signal.WaitOne(250);
+                }
                 continue;
             }
 
@@ -331,7 +355,11 @@ public sealed class PcmPitchService : IDisposable
                         UpdatedAt = now,
                     });
 
-                _store?.SavePcmPitchEntry(entry);
+                if (pendingWrites.Count == 0)
+                    firstPendingTick = Environment.TickCount64;
+                pendingWrites.Add(entry);
+                if (pendingWrites.Count >= MaxBatchSize)
+                    FlushPendingWrites(pendingWrites);
             }
             catch
             {
@@ -341,6 +369,27 @@ public sealed class PcmPitchService : IDisposable
             {
                 _inFlight.TryRemove(item.CacheKey, out _);
             }
+        }
+
+        if (pendingWrites.Count > 0)
+            FlushPendingWrites(pendingWrites);
+    }
+
+    private void FlushPendingWrites(List<PcmPitchCacheEntry> pendingWrites)
+    {
+        if (pendingWrites.Count == 0)
+            return;
+        try
+        {
+            _store?.SavePcmPitchEntries(pendingWrites);
+        }
+        catch
+        {
+            // Ignore persistence failures during shutdown
+        }
+        finally
+        {
+            pendingWrites.Clear();
         }
     }
 

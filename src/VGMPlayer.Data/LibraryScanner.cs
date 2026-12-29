@@ -55,6 +55,57 @@ public static class LibraryScanner
         return SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase);
     }
 
+    public static IReadOnlyList<TrackRecord> ScanFileTracks(string filePath, VgmParseMode parseMode = VgmParseMode.Compat)
+    {
+        string fullPath = Path.GetFullPath(filePath);
+        var fi = new FileInfo(fullPath);
+        if (!fi.Exists)
+            throw new FileNotFoundException("Chiptune file not found.", fullPath);
+
+        byte[] data = File.ReadAllBytes(fullPath);
+        var (limits, _) = VgmPlayerHandle.GetDefaults();
+
+        using var player = new VgmPlayerHandle();
+        player.Probe(data, parseMode, limits);
+        var formatInfo = player.GetFormatInfo();
+        var info = player.GetInfo();
+        var chips = player.GetChips().Select(c => new TrackChipRecord(c.Key.Chip, c.Variant, c.Key.Instance, c.ClockHz, c.RequiredCaps)).ToList();
+        int warningCount = player.GetWarnings().Count;
+
+        if (formatInfo.Format.IsProgramFormat())
+        {
+            VgmProgramInfo? prog = player.TryGetProgramInfo(out var p) ? p : null;
+            VgmCatalogInfo? catalog = player.TryGetCatalog(out var c) ? c : null;
+
+            bool hasCount = catalog?.HasCount ?? prog?.HasCount ?? false;
+            uint count = catalog is { HasCount: true } ? catalog.Count : (prog is { HasCount: true } ? prog.Count : 0u);
+            uint firstSong = catalog?.First ?? prog?.First ?? 0u;
+            uint lastSong = catalog?.Last ?? prog?.Last ?? 0u;
+
+            if (hasCount && count > 1 && lastSong >= firstSong)
+            {
+                var list = new List<TrackRecord>((int)Math.Min(count, 1024));
+                for (uint s = firstSong; s <= lastSong; s++)
+                {
+                    list.Add(BuildTrackRecord(
+                        fullPath, fi, data, player, formatInfo, info, chips, warningCount,
+                        prog, catalog, subsong: (int)s, titleOverride: null, durationMsOverride: null, fadeMsOverride: null));
+                    if (s == uint.MaxValue)
+                        break;
+                }
+                return list;
+            }
+
+            return [BuildTrackRecord(
+                fullPath, fi, data, player, formatInfo, info, chips, warningCount,
+                prog, catalog, subsong: -1, titleOverride: null, durationMsOverride: null, fadeMsOverride: null)];
+        }
+
+        return [BuildTrackRecord(
+            fullPath, fi, data, player, formatInfo, info, chips, warningCount,
+            prog: null, catalog: null, subsong: -1, titleOverride: null, durationMsOverride: null, fadeMsOverride: null)];
+    }
+
     public static TrackRecord ScanFile(
         string filePath,
         VgmParseMode parseMode = VgmParseMode.Compat,
@@ -75,9 +126,33 @@ public static class LibraryScanner
         player.Probe(data, parseMode, limits);
         var formatInfo = player.GetFormatInfo();
         var info = player.GetInfo();
-        var chips = player.GetChips();
-        var warnings = player.GetWarnings();
+        var chips = player.GetChips().Select(c => new TrackChipRecord(c.Key.Chip, c.Variant, c.Key.Instance, c.ClockHz, c.RequiredCaps)).ToList();
+        int warningCount = player.GetWarnings().Count;
 
+        VgmProgramInfo? prog = formatInfo.Format.IsProgramFormat() && player.TryGetProgramInfo(out var p) ? p : null;
+        VgmCatalogInfo? catalog = formatInfo.Format.IsProgramFormat() && player.TryGetCatalog(out var c) ? c : null;
+
+        return BuildTrackRecord(
+            fullPath, fi, data, player, formatInfo, info, chips, warningCount,
+            prog, catalog, subsong, titleOverride, durationMsOverride, fadeMsOverride);
+    }
+
+    private static TrackRecord BuildTrackRecord(
+        string fullPath,
+        FileInfo fi,
+        byte[] data,
+        VgmPlayerHandle player,
+        VgmFormatInfo formatInfo,
+        VgmInfo info,
+        List<TrackChipRecord> chips,
+        int warningCount,
+        VgmProgramInfo? prog,
+        VgmCatalogInfo? catalog,
+        int subsong,
+        string? titleOverride,
+        ulong? durationMsOverride,
+        ulong? fadeMsOverride)
+    {
         string titleEn = info.TitleEn;
         string titleJp = info.TitleJp;
         string gameEn = info.GameEn;
@@ -94,7 +169,7 @@ public static class LibraryScanner
 
         if (formatInfo.Format.IsProgramFormat())
         {
-            if (player.TryGetProgramInfo(out var prog))
+            if (prog is not null)
             {
                 defaultSong = prog.Initial;
                 firstSong = prog.First;
@@ -103,7 +178,7 @@ public static class LibraryScanner
                 durationMs = prog.DurationMs;
                 fadeMs = prog.FadeMs;
             }
-            if (player.TryGetCatalog(out var catalog))
+            if (catalog is not null)
             {
                 firstSong = catalog.First;
                 lastSong = catalog.Last;
@@ -201,9 +276,9 @@ public static class LibraryScanner
             ReleaseDate = info.ReleaseDate,
             Creator = info.Creator,
             Notes = info.Notes,
-            WarningCount = warnings.Count,
+            WarningCount = warningCount,
             Status = "Ok",
-            Chips = chips.Select(c => new TrackChipRecord(c.Key.Chip, c.Variant, c.Key.Instance, c.ClockHz, c.RequiredCaps)).ToList(),
+            Chips = chips.ToList(),
         };
     }
 
@@ -219,23 +294,28 @@ public static class LibraryScanner
         if (endSong < startSong)
             return ids;
 
+        string fullPath = Path.GetFullPath(filePath);
+        var fi = new FileInfo(fullPath);
+        if (!fi.Exists)
+            throw new FileNotFoundException("Chiptune file not found.", fullPath);
+
+        byte[] data = File.ReadAllBytes(fullPath);
+        var (limits, _) = VgmPlayerHandle.GetDefaults();
+
+        using var player = new VgmPlayerHandle();
+        player.Probe(data, parseMode, limits);
+        var formatInfo = player.GetFormatInfo();
+        var info = player.GetInfo();
+        var chips = player.GetChips().Select(c => new TrackChipRecord(c.Key.Chip, c.Variant, c.Key.Instance, c.ClockHz, c.RequiredCaps)).ToList();
+        int warningCount = player.GetWarnings().Count;
+        VgmProgramInfo? prog = formatInfo.Format.IsProgramFormat() && player.TryGetProgramInfo(out var p) ? p : null;
+        VgmCatalogInfo? catalog = formatInfo.Format.IsProgramFormat() && player.TryGetCatalog(out var c) ? c : null;
+
         for (uint s = startSong; s <= endSong; s++)
         {
-            var rec = ScanFile(filePath, parseMode, subsong: (int)s);
-            if (string.IsNullOrWhiteSpace(rec.TitleEn) && string.IsNullOrWhiteSpace(rec.TitleJp))
-            {
-                string fallback = $"{Path.GetFileNameWithoutExtension(filePath)} #{s + 1}";
-                rec.TitleEn = fallback;
-                rec.TitleJp = fallback;
-            }
-            else if (endSong > startSong &&
-                     !string.IsNullOrWhiteSpace(rec.GameEn) &&
-                     string.Equals(rec.TitleEn, rec.GameEn, StringComparison.Ordinal))
-            {
-                rec.TitleEn = $"{rec.TitleEn} #{s + 1}";
-                rec.TitleJp = $"{rec.TitleJp} #{s + 1}";
-            }
-
+            var rec = BuildTrackRecord(
+                fullPath, fi, data, player, formatInfo, info, chips, warningCount,
+                prog, catalog, subsong: (int)s, titleOverride: null, durationMsOverride: null, fadeMsOverride: null);
             long id = db.UpsertTrack(rec, out bool fileChanged);
             ids.Add(id);
             onTrackImported?.Invoke(id, fileChanged);
@@ -264,10 +344,16 @@ public static class LibraryScanner
             string file = files[i];
             try
             {
-                var record = ScanFile(file, parseMode);
-                long id = db.UpsertTrack(record, out bool fileChanged);
-                trackIds.Add(id);
-                onTrackImported?.Invoke(id, fileChanged);
+                var records = ScanFileTracks(file, parseMode);
+                if (records.Count > 1)
+                    db.RemoveUnreferencedContainerTrack(file);
+
+                foreach (var record in records)
+                {
+                    long id = db.UpsertTrack(record, out bool fileChanged);
+                    trackIds.Add(id);
+                    onTrackImported?.Invoke(id, fileChanged);
+                }
             }
             catch (Exception ex)
             {

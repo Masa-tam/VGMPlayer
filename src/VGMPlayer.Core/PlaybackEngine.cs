@@ -36,6 +36,8 @@ public sealed class PlaybackEngine : IDisposable
     private VgmProgramInfo? _currentProgramInfo;
     private string _currentSongTitle = string.Empty;
     private string _currentSongArtist = string.Empty;
+    private string _currentFallbackGame = string.Empty;
+    private string _currentFallbackAuthor = string.Empty;
     private ResolvedPlaybackPlan? _currentPlan;
     private List<ChipTrackState> _tracks = [];
     private readonly HashSet<VgmChipKey> _desiredPeakChips = [];
@@ -675,6 +677,15 @@ public sealed class PlaybackEngine : IDisposable
                 songArtist = songInfo.Artist;
             }
 
+            string fallbackGame = string.Empty;
+            string fallbackAuthor = string.Empty;
+            if (formatInfo.Format == VgmPlayerFormat.Nsf && data.Length >= 0x80 &&
+                data[0] == 'N' && data[1] == 'E' && data[2] == 'S' && data[3] == 'M' && data[4] == 0x1A)
+            {
+                fallbackGame = ReadNullTerminatedUtf8(data.AsSpan(0x0E, 32));
+                fallbackAuthor = ReadNullTerminatedUtf8(data.AsSpan(0x2E, 32));
+            }
+
             var trackInfos = player.GetTracks();
             _tracks = trackInfos.Select(t =>
             {
@@ -764,6 +775,8 @@ public sealed class PlaybackEngine : IDisposable
             _currentProgramInfo = progInfo;
             _currentSongTitle = songTitle;
             _currentSongArtist = songArtist;
+            _currentFallbackGame = fallbackGame;
+            _currentFallbackAuthor = fallbackAuthor;
             _currentPlan = plan;
 
             _dsp.SetSampleRate(_sampleRate);
@@ -858,6 +871,8 @@ public sealed class PlaybackEngine : IDisposable
         _currentProgramInfo = null;
         _currentSongTitle = string.Empty;
         _currentSongArtist = string.Empty;
+        _currentFallbackGame = string.Empty;
+        _currentFallbackAuthor = string.Empty;
         _currentPlan = null;
         _startFrame = 0;
         _generatedFrame = 0;
@@ -1352,26 +1367,31 @@ public sealed class PlaybackEngine : IDisposable
                 t.IsPeakOnlyVoices);
         }).ToList();
 
-        string title = _currentInfo is not null
-            ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentSongTitle, _currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
-                : FirstNonEmpty(_currentSongTitle, _currentInfo.TitleEn, _currentInfo.TitleJp, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? "")))
-            : string.Empty;
-        string game = _currentInfo is not null
-            ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn) : string.Empty)
-                : FirstNonEmpty(_currentInfo.GameEn, _currentInfo.GameJp, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleEn, _currentInfo.TitleJp) : string.Empty))
-            : string.Empty;
-        string author = _currentInfo is not null
-            ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorJp, _currentInfo.AuthorEn)
-                : FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorEn, _currentInfo.AuthorJp))
-            : string.Empty;
-
         var format = _currentFormatInfo?.Format ?? VgmPlayerFormat.Vgm;
         uint formatVersion = _currentFormatInfo?.FormatVersion ?? 0;
         bool supportsSubsongs = _currentProgramInfo is not null && _currentProgramInfo.Last > _currentProgramInfo.First;
         int activeSubsong = _currentProgramInfo is not null ? (int)_currentProgramInfo.Selected : -1;
+
+        bool hasOwnTitle = !string.IsNullOrWhiteSpace(_currentSongTitle) ||
+                           (_currentInfo is not null && (!string.IsNullOrWhiteSpace(_currentInfo.TitleJp) || !string.IsNullOrWhiteSpace(_currentInfo.TitleEn)));
+        string title = _currentInfo is not null
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentSongTitle, _currentInfo.TitleJp, _currentInfo.TitleEn, _currentFallbackGame, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
+                : FirstNonEmpty(_currentSongTitle, _currentInfo.TitleEn, _currentInfo.TitleJp, _currentFallbackGame, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? "")))
+            : string.Empty;
+        if (!string.IsNullOrEmpty(title) && supportsSubsongs && activeSubsong >= 0 && !hasOwnTitle)
+            title = $"{title} #{activeSubsong + 1}";
+
+        string game = _currentInfo is not null
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn, _currentFallbackGame, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn) : string.Empty)
+                : FirstNonEmpty(_currentInfo.GameEn, _currentInfo.GameJp, _currentFallbackGame, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleEn, _currentInfo.TitleJp) : string.Empty))
+            : string.Empty;
+        string author = _currentInfo is not null
+            ? (AppLanguage.IsJapanese
+                ? FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorJp, _currentInfo.AuthorEn, _currentFallbackAuthor)
+                : FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorEn, _currentInfo.AuthorJp, _currentFallbackAuthor))
+            : string.Empty;
 
         var snap = new VisualizerSnapshot(
             _status,
@@ -1421,6 +1441,13 @@ public sealed class PlaybackEngine : IDisposable
 
     private static string FirstNonEmpty(params string[] values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+
+    private static string ReadNullTerminatedUtf8(ReadOnlySpan<byte> span)
+    {
+        int nul = span.IndexOf((byte)0);
+        var slice = nul >= 0 ? span[..nul] : span;
+        return System.Text.Encoding.UTF8.GetString(slice).Trim();
+    }
 
     private static VisualizerSnapshot CreateEmptySnapshot()
     {

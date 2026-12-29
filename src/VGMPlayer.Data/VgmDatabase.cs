@@ -606,6 +606,24 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         }
     }
 
+    public void RemoveUnreferencedContainerTrack(string path)
+    {
+        string full = Path.GetFullPath(path);
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                DELETE FROM tracks
+                WHERE path = $path COLLATE NOCASE
+                  AND subsong = -1
+                  AND NOT EXISTS (SELECT 1 FROM playlist_items pi WHERE pi.track_id = tracks.id);
+                """;
+            cmd.Parameters.AddWithValue("$path", full);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public void UpdateTrackStatus(long trackId, string status)
     {
         lock (_sync)
@@ -652,7 +670,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                     LEFT JOIN track_analysis a ON a.track_id = t.id
                     LEFT JOIN track_overrides o ON o.track_id = t.id
                     """;
-                orderBy = "ORDER BY t.id DESC";
+                orderBy = "ORDER BY MAX(t.id) OVER (PARTITION BY t.path) DESC, t.subsong ASC, t.id DESC";
             }
 
             if (!string.IsNullOrWhiteSpace(query.Text))

@@ -2239,6 +2239,40 @@ public sealed class VgmPlayerTests : IDisposable
     }
 
     [Fact]
+    public void ImportIntoDatabase_MultiSongNsf_AutoExpandsSubsongsInOrder()
+    {
+        string dbPath = Path.Combine(_tempDir, "autosub.db");
+        string nsfPath = Path.Combine(_tempDir, "album.nsf");
+        string vgmPath = Path.Combine(_tempDir, "newer.vgm");
+        File.WriteAllBytes(nsfPath, BuildTestNsfV1(totalSongs: 2, expansionMask: 0x00));
+        File.WriteAllBytes(vgmPath, BuildTestLoopedVgm(loopBase: 0, loopModifier: 0));
+
+        using var db = new VgmDatabase(dbPath);
+        // Simulate a stale unreferenced container row (subsong = -1) from an earlier import
+        db.UpsertTrack(new TrackRecord { Path = nsfPath, Format = VgmPlayerFormat.Nsf, Subsong = -1, SongCount = 2, GameEn = "Test NSF" });
+        Assert.Single(db.SearchTracks(new TrackSearchQuery()));
+
+        var importedIds = LibraryScanner.ImportIntoDatabase(db, [nsfPath], VgmParseMode.Compat);
+        Assert.Equal(2, importedIds.Count);
+
+        var afterNsf = db.SearchTracks(new TrackSearchQuery());
+        Assert.Equal(2, afterNsf.Count);
+        Assert.Equal(0, afterNsf[0].Subsong);
+        Assert.Equal(1, afterNsf[1].Subsong);
+        Assert.Equal("Test NSF #1", afterNsf[0].DisplayTitle);
+        Assert.Equal("Test NSF #2", afterNsf[1].DisplayTitle);
+        Assert.Equal("Test NSF", afterNsf[0].DisplayGame);
+
+        // Adding a newer single-track file afterwards places it above the NSF group, keeping NSF subsongs in order
+        LibraryScanner.ImportIntoDatabase(db, [vgmPath], VgmParseMode.Compat);
+        var afterVgm = db.SearchTracks(new TrackSearchQuery());
+        Assert.Equal(3, afterVgm.Count);
+        Assert.Equal(vgmPath, afterVgm[0].Path);
+        Assert.Equal(0, afterVgm[1].Subsong);
+        Assert.Equal(1, afterVgm[2].Subsong);
+    }
+
+    [Fact]
     public void SpcV030_ScanAndOpenProgram_ReportsSdspTrack()
     {
         string spcPath = Path.Combine(_tempDir, "test_spc.spc");

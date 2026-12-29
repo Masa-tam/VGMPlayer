@@ -8,6 +8,7 @@ public sealed class PlaybackEngine : IDisposable
     private const int RenderChunkFrames = 512;
     public const int ChipWaveformLength = 256;
     private const ulong MaxPcmCopySamples = 4 * 1024 * 1024;
+    private const int MaxVisualQueueFrames = 256;
 
     private readonly IAudioOutput _audioOutput;
     private readonly PcmPitchService? _pcmPitchService;
@@ -27,9 +28,35 @@ public sealed class PlaybackEngine : IDisposable
     private int _latencyMs = 100;
     private uint _sampleRate = 48000;
 
+    private sealed record TimedVisualFrame(
+        long Frame,
+        bool HasTotal,
+        double? TotalSeconds,
+        bool Fading,
+        ulong CompletedLoops,
+        float MasterPeakLDb,
+        float MasterPeakRDb,
+        float MasterPeakHoldLDb,
+        float MasterPeakHoldRDb,
+        float MasterRmsLDb,
+        float MasterRmsRDb,
+        bool Clipped,
+        double MomentaryLufs,
+        double ShortTermLufs,
+        double IntegratedLufs,
+        double TruePeakDb,
+        float[] SpectrumDb,
+        float[] SpectrumPeakHoldDb,
+        float[] WaveformLeft,
+        float[] WaveformRight,
+        IReadOnlyList<ChipTrackView> Chips);
+
     // Render-thread owned state
     private VgmPlayerHandle? _player;
     private AudioDspPipeline _dsp = new(48000);
+    private readonly Queue<TimedVisualFrame> _visualQueue = new();
+    private TimedVisualFrame? _displayedVisualFrame;
+    private long _lastVisualCaptureFrame;
     private TrackPlaybackSettings? _currentSettings;
     private VgmFormatInfo? _currentFormatInfo;
     private VgmInfo? _currentInfo;
@@ -787,6 +814,9 @@ public sealed class PlaybackEngine : IDisposable
 
             _startFrame = 0;
             _generatedFrame = 0;
+            _visualQueue.Clear();
+            _displayedVisualFrame = null;
+            _lastVisualCaptureFrame = 0;
             _ringBuffer.Reset(0);
             _status = PlaybackStatus.Playing;
 
@@ -835,6 +865,9 @@ public sealed class PlaybackEngine : IDisposable
 
         _startFrame = (long)targetFrame;
         _generatedFrame = (long)targetFrame;
+        _visualQueue.Clear();
+        _displayedVisualFrame = null;
+        _lastVisualCaptureFrame = (long)targetFrame;
         _endNotified = false;
         _ringBuffer.Reset(_startFrame);
 
@@ -876,6 +909,9 @@ public sealed class PlaybackEngine : IDisposable
         _currentPlan = null;
         _startFrame = 0;
         _generatedFrame = 0;
+        _visualQueue.Clear();
+        _displayedVisualFrame = null;
+        _lastVisualCaptureFrame = 0;
         _endNotified = false;
         _ringBuffer.Reset(0);
         _dsp.ResetMeters();
@@ -885,9 +921,9 @@ public sealed class PlaybackEngine : IDisposable
 
     private void FillBufferInitial()
     {
-        // Pre-fill up to ~latencyMs + 2 chunks, capped to ring capacity
+        // Keep ~1x latencyMs pre-filled in the ring buffer (plus WASAPI's own buffer) to minimize visual/control lag.
         int targetPreFill = Math.Min(_ringBuffer.CapacityFrames - RenderChunkFrames,
-            Math.Max(RenderChunkFrames * 4, (int)(_sampleRate * _latencyMs / 1000) * 2));
+            Math.Max(RenderChunkFrames * 3, (int)(_sampleRate * _latencyMs / 1000)));
 
         while (!_ringBuffer.Ended && _ringBuffer.BufferedFrames < targetPreFill && _ringBuffer.AvailableToWrite() >= RenderChunkFrames)
             PullOneChunk();
@@ -898,9 +934,8 @@ public sealed class PlaybackEngine : IDisposable
         if (_ringBuffer.Ended)
             return;
 
-        // Keep buffer filled just enough for smooth playback + responsive metering
         int desiredFill = Math.Min(_ringBuffer.CapacityFrames - RenderChunkFrames,
-            Math.Max(RenderChunkFrames * 4, (int)(_sampleRate * _latencyMs / 1000) * 2));
+            Math.Max(RenderChunkFrames * 3, (int)(_sampleRate * _latencyMs / 1000)));
 
         int pulls = 0;
         while (!_ringBuffer.Ended && _ringBuffer.BufferedFrames < desiredFill && _ringBuffer.AvailableToWrite() >= RenderChunkFrames && pulls < 8)
@@ -942,6 +977,14 @@ public sealed class PlaybackEngine : IDisposable
         _dsp.Process(_masterChunk, n, updateMeters: true);
         _ringBuffer.Write(_masterChunk, n);
         _generatedFrame += n;
+
+        int visualStepFrames = Math.Max(RenderChunkFrames, (int)(_sampleRate / 100));
+        if (_displayedVisualFrame is null && _visualQueue.Count == 0 ||
+            _generatedFrame - _lastVisualCaptureFrame >= visualStepFrames)
+        {
+            CaptureTimedVisualFrame(_generatedFrame);
+            _lastVisualCaptureFrame = _generatedFrame;
+        }
     }
 
     private void OnObservedEvent(VgmObservedEvent ev)
@@ -1027,19 +1070,24 @@ public sealed class PlaybackEngine : IDisposable
         Task.Run(() => ErrorOccurred?.Invoke(ex.Message));
     }
 
+    private long GetAudibleFrame()
+    {
+        long devDelayFrames = (long)_sampleRate * Math.Max(0, _audioOutput.EstimatedOutputDelayMs) / 1000;
+        long totalDelayFrames = devDelayFrames + _dsp.LimiterLookaheadSamples;
+        long played = _ringBuffer.ReadFrames;
+        return played > _startFrame + totalDelayFrames ? played - totalDelayFrames : _startFrame;
+    }
+
     private double GetAudiblePositionSeconds()
     {
         if (_sampleRate == 0)
             return 0.0;
-        long devDelayFrames = (long)_sampleRate * _latencyMs / 1000;
-        long played = _ringBuffer.ReadFrames;
-        long audible = played > _startFrame + devDelayFrames ? played - devDelayFrames : _startFrame;
-        return (double)audible / _sampleRate;
+        return (double)GetAudibleFrame() / _sampleRate;
     }
 
-    private void PublishSnapshot(bool force)
+    private void CaptureTimedVisualFrame(long frameEnd)
     {
-        if (!force && _status == PlaybackStatus.Paused)
+        if (_player is null)
             return;
 
         bool hasTotal = false;
@@ -1047,20 +1095,17 @@ public sealed class PlaybackEngine : IDisposable
         bool fading = false;
         ulong loops = 0;
 
-        if (_player is not null && _currentPlan is not null)
+        try
         {
-            try
-            {
-                var pos = _player.GetPosition();
-                hasTotal = pos.HasTotal;
-                totalSeconds = pos.HasTotal ? (double)pos.TotalFrames / _sampleRate : null;
-                fading = pos.Fading;
-                loops = pos.CompletedLoops;
-            }
-            catch
-            {
-                // Keep defaults on shutdown race
-            }
+            var pos = _player.GetPosition();
+            hasTotal = pos.HasTotal;
+            totalSeconds = pos.HasTotal ? (double)pos.TotalFrames / _sampleRate : null;
+            fading = pos.Fading;
+            loops = pos.CompletedLoops;
+        }
+        catch
+        {
+            // Keep defaults on shutdown race
         }
 
         _dsp.CaptureMeters(
@@ -1071,7 +1116,37 @@ public sealed class PlaybackEngine : IDisposable
             out float[] specDb, out float[] specHoldDb,
             out float[] waveL, out float[] waveR);
 
-        var chipViews = _tracks.Select(t =>
+        var chipViews = CaptureChipViews();
+
+        var frame = new TimedVisualFrame(
+            frameEnd,
+            hasTotal,
+            totalSeconds,
+            fading,
+            loops,
+            pLDb,
+            pRDb,
+            hLDb,
+            hRDb,
+            rLDb,
+            rRDb,
+            clipped,
+            _dsp.MomentaryLufs,
+            _dsp.ShortTermLufs,
+            _dsp.IntegratedLufs,
+            _dsp.TruePeakDb,
+            specDb,
+            specHoldDb,
+            waveL,
+            waveR,
+            chipViews);
+
+        while (_visualQueue.Count >= MaxVisualQueueFrames)
+            _visualQueue.Dequeue();
+        _visualQueue.Enqueue(frame);
+    }
+
+    private List<ChipTrackView> CaptureChipViews() => _tracks.Select(t =>
         {
             var waveL = new float[ChipWaveformLength];
             var waveR = new float[ChipWaveformLength];
@@ -1367,6 +1442,59 @@ public sealed class PlaybackEngine : IDisposable
                 t.IsPeakOnlyVoices);
         }).ToList();
 
+    private void PublishSnapshot(bool force)
+    {
+        if (!force && _status == PlaybackStatus.Paused)
+            return;
+
+        long audibleFrame = GetAudibleFrame();
+        if (_displayedVisualFrame is null && _visualQueue.Count > 0)
+            _displayedVisualFrame = _visualQueue.Dequeue();
+        while (_visualQueue.Count > 0 && _visualQueue.Peek().Frame <= audibleFrame)
+            _displayedVisualFrame = _visualQueue.Dequeue();
+
+        var vf = _displayedVisualFrame;
+        bool hasTotal = vf?.HasTotal ?? false;
+        double? totalSeconds = vf?.TotalSeconds;
+        bool fading = vf?.Fading ?? false;
+        ulong loops = vf?.CompletedLoops ?? 0;
+
+        if (vf is null && _player is not null && _currentPlan is not null)
+        {
+            try
+            {
+                var pos = _player.GetPosition();
+                hasTotal = pos.HasTotal;
+                totalSeconds = pos.HasTotal ? (double)pos.TotalFrames / _sampleRate : null;
+                fading = pos.Fading;
+                loops = pos.CompletedLoops;
+            }
+            catch
+            {
+                // Keep defaults on shutdown race
+            }
+        }
+
+        float pLDb = vf?.MasterPeakLDb ?? -90f;
+        float pRDb = vf?.MasterPeakRDb ?? -90f;
+        float hLDb = vf?.MasterPeakHoldLDb ?? -90f;
+        float hRDb = vf?.MasterPeakHoldRDb ?? -90f;
+        float rLDb = vf?.MasterRmsLDb ?? -90f;
+        float rRDb = vf?.MasterRmsRDb ?? -90f;
+        bool clipped = vf?.Clipped ?? false;
+        double mLufs = vf?.MomentaryLufs ?? double.NegativeInfinity;
+        double sLufs = vf?.ShortTermLufs ?? double.NegativeInfinity;
+        double iLufs = vf?.IntegratedLufs ?? double.NegativeInfinity;
+        double tpDb = vf?.TruePeakDb ?? -180.0;
+        float[] specDb = vf?.SpectrumDb ?? CreateSilentSpectrum();
+        float[] specHoldDb = vf?.SpectrumPeakHoldDb ?? CreateSilentSpectrum();
+        float[] waveL = vf?.WaveformLeft ?? new float[AudioDspPipeline.WaveformLength];
+        float[] waveR = vf?.WaveformRight ?? new float[AudioDspPipeline.WaveformLength];
+
+        var chipViews = vf is not null
+            ? OverlayLiveControls(vf.Chips)
+            : CaptureChipViews();
+
         var format = _currentFormatInfo?.Format ?? VgmPlayerFormat.Vgm;
         uint formatVersion = _currentFormatInfo?.FormatVersion ?? 0;
         bool supportsSubsongs = _currentProgramInfo is not null && _currentProgramInfo.Last > _currentProgramInfo.First;
@@ -1412,10 +1540,10 @@ public sealed class PlaybackEngine : IDisposable
             rLDb,
             rRDb,
             clipped,
-            _dsp.MomentaryLufs,
-            _dsp.ShortTermLufs,
-            _dsp.IntegratedLufs,
-            _dsp.TruePeakDb,
+            mLufs,
+            sLufs,
+            iLufs,
+            tpDb,
             _dsp.AppliedLoudnessGainDb,
             _dsp.EffectivePreampDb,
             specDb,
@@ -1437,6 +1565,69 @@ public sealed class PlaybackEngine : IDisposable
 
         lock (_snapshotLock)
             _snapshot = snap;
+    }
+
+    private List<ChipTrackView> OverlayLiveControls(IReadOnlyList<ChipTrackView> capturedChips)
+    {
+        var result = new List<ChipTrackView>(capturedChips.Count);
+        foreach (var cv in capturedChips)
+        {
+            var live = _tracks.FirstOrDefault(t => t.Key == cv.Key);
+            if (live is null)
+            {
+                result.Add(cv);
+                continue;
+            }
+
+            IReadOnlyList<ChipVoiceView>? voices = cv.Voices;
+            if (voices is not null && voices.Count > 0)
+            {
+                var updatedVoices = new List<ChipVoiceView>(voices.Count);
+                foreach (var v in voices)
+                {
+                    var lv = live.Voices.FirstOrDefault(x => x.Id == v.Id);
+                    bool mute = lv?.Mute ?? v.Mute;
+                    bool solo = lv?.Solo ?? v.Solo;
+                    if (!live.PeaksEnabled && v.SupportsPeak)
+                    {
+                        updatedVoices.Add(v with
+                        {
+                            Mute = mute,
+                            Solo = solo,
+                            PeakState = VgmPeakState.Disabled,
+                            PeakLinear = 0f,
+                            PeakDisplayLinear = 0f,
+                            PeakLeftLinear = 0f,
+                            PeakRightLinear = 0f,
+                            PeakHasStereo = false,
+                            PeakClipped = false,
+                        });
+                    }
+                    else
+                    {
+                        updatedVoices.Add(v with { Mute = mute, Solo = solo });
+                    }
+                }
+                voices = updatedVoices;
+            }
+
+            result.Add(cv with
+            {
+                Gain = live.Gain,
+                Mute = live.Mute,
+                Solo = live.Solo,
+                PeaksEnabled = live.PeaksEnabled,
+                Voices = voices,
+            });
+        }
+        return result;
+    }
+
+    private static float[] CreateSilentSpectrum()
+    {
+        var spec = new float[FftAnalyzer.DisplayBins];
+        Array.Fill(spec, -90f);
+        return spec;
     }
 
     private static string FirstNonEmpty(params string[] values)

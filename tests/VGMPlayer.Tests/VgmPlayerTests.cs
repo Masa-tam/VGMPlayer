@@ -1327,6 +1327,7 @@ public sealed class VgmPlayerTests : IDisposable
     {
         private PcmRingBuffer? _buffer;
         public int LatencyMs { get; private set; } = 100;
+        public int EstimatedOutputDelayMs { get; set; }
         public int StartCount { get; private set; }
         public int StopCount { get; private set; }
         public int PauseCount { get; private set; }
@@ -2328,6 +2329,79 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal(VgmPlayerFormat.Spc, snap.Format);
         Assert.Single(snap.Chips);
         Assert.Equal("S-DSP", snap.Chips[0].DisplayName);
+    }
+
+    [Fact]
+    public void PlaybackEngine_VisualsAndVoiceNotes_SyncToAudiblePosition()
+    {
+        string vgmPath = Path.Combine(_tempDir, "two_tone_sync.vgm");
+        File.WriteAllBytes(vgmPath, BuildTestTwoToneSn76489Vgm());
+
+        using var mockAudio = new NullAudioOutput { EstimatedOutputDelayMs = 80 };
+        using var engine = new PlaybackEngine(mockAudio);
+
+        engine.Play(new TrackPlaybackSettings { FilePath = vgmPath, LoopMode = LoopModeSetting.Repeats, Repeats = 0 });
+        Thread.Sleep(150);
+
+        // Pre-fill renders ahead of audible position (80ms device delay + ring buffer),
+        // yet displayed voice note MUST remain on Tone 1 until audio drains past transition + delay.
+        var initialSnap = engine.GetSnapshot();
+        Assert.Null(initialSnap.LastErrorMessage);
+        Assert.Equal(PlaybackStatus.Playing, initialSnap.Status);
+        var initialVoice = initialSnap.Chips[0].Voices![0];
+        Assert.True(initialVoice.HasNote);
+        uint tone1Midi = initialVoice.MidiNote;
+
+        // Drain slightly more than Tone 1's 0.16s alone (without crossing the 80ms device delay + lookahead)
+        // Wait: 0.16s = 7680 frames; draining 6000 frames leaves audible position firmly in Tone 1!
+        mockAudio.Drain(6000);
+        Thread.Sleep(50);
+        var midSnap = engine.GetSnapshot();
+        Assert.Equal(tone1Midi, midSnap.Chips[0].Voices![0].MidiNote);
+
+        // Drain past Tone 1 (~0.16s) + 80ms device delay (~3840) + limiter lookahead (~240)
+        // Total drained = 6000 + 12000 = 18000 frames (~0.375s) -> audible is ~0.29s (firmly inside Tone 2)
+        for (int i = 0; i < 6; i++)
+        {
+            mockAudio.Drain(2000);
+            Thread.Sleep(30);
+        }
+        var lateSnap = engine.GetSnapshot();
+        var lateVoice = lateSnap.Chips[0].Voices![0];
+        Assert.True(lateVoice.HasNote);
+        Assert.True(lateVoice.MidiNote >= tone1Midi + 10,
+            $"Expected Tone 2 to be ~1 octave above Tone 1 (tone1={tone1Midi}, got={lateVoice.MidiNote})");
+    }
+
+    private static byte[] BuildTestTwoToneSn76489Vgm()
+    {
+        // VGM 1.50 header (0x40 bytes) with SN76489 clock = 3579545 Hz
+        var header = new byte[0x40];
+        "Vgm "u8.CopyTo(header);
+        BitConverter.TryWriteBytes(header.AsSpan(0x08), 0x00000150u); // version 1.50
+        BitConverter.TryWriteBytes(header.AsSpan(0x0C), 3579545u);    // SN76489 clock
+        BitConverter.TryWriteBytes(header.AsSpan(0x28), (ushort)0x0009); // feedback
+        header[0x2A] = 16;                                            // shift width
+        BitConverter.TryWriteBytes(header.AsSpan(0x34), 0x0Cu);       // data offset = 0x40
+
+        // Tone 1: period 0x0FE (~440 Hz, A4), wait ~0.16s (7056 samples @ 44.1 kHz)
+        // Tone 2: period 0x07F (~880 Hz, A5, +12 semitones), wait ~0.60s (26460 samples)
+        var cmds = new List<byte>
+        {
+            0x50, 0x8E, 0x50, 0x0F, // ch0 period low=0xE, high=0x0F -> 0x0FE
+            0x50, 0x90,             // ch0 volume = 0 (max)
+            0x61, 0x90, 0x1B,       // wait 7056 ticks (~160 ms)
+            0x50, 0x8F, 0x50, 0x07, // ch0 period low=0xF, high=0x07 -> 0x07F (+1 octave)
+            0x61, 0x5C, 0x67,       // wait 26460 ticks (~600 ms)
+            0x66,                   // end of sound data
+        };
+
+        var data = new byte[header.Length + cmds.Count];
+        header.CopyTo(data, 0);
+        cmds.CopyTo(data, header.Length);
+        BitConverter.TryWriteBytes(data.AsSpan(0x04), (uint)(data.Length - 4));
+        BitConverter.TryWriteBytes(data.AsSpan(0x18), 7056u + 26460u);
+        return data;
     }
 
     [Fact]

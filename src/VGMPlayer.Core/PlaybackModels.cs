@@ -624,6 +624,7 @@ public sealed record AudioDeviceInfo(string Id, string Name, bool IsDefault);
 public interface IAudioOutput : IDisposable
 {
     int LatencyMs { get; }
+    int EstimatedOutputDelayMs => 0;
     void Start(PcmRingBuffer buffer, uint sampleRate, string? deviceId, int latencyMs);
     void Stop();
     void Pause();

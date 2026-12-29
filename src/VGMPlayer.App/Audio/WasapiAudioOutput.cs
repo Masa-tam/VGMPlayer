@@ -14,6 +14,7 @@ public sealed class WasapiAudioOutput : IAudioOutput
     private int _latencyMs = 100;
 
     public int LatencyMs => _latencyMs;
+    public int EstimatedOutputDelayMs => _latencyMs;
 
     public static IReadOnlyList<AudioDeviceInfo> EnumerateDevices()
     {

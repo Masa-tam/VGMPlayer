@@ -1,9 +1,9 @@
 {
-  "version": "1.1.0",
-  "abi": "1.4",
+  "version": "1.2.0-rc.1",
+  "abi": "1.6",
   "rid": "win-x64",
-  "archiveName": "libvgmplay-1.1.0-windows-x64.zip",
-  "url": "https://github.com/ACoward-Kakuyomu/libvgmplay/releases/download/v1.1.0/libvgmplay-1.1.0-windows-x64.zip",
-  "archiveSha256": "80abbce4f8b63c838afe1c31bbc2d86ae7d614ea06282bc325f6b33e339956dc",
-  "dllSha256": "08ff43d4b39d4cfea2435719ed8fb031c35add67521e3c20b7f55eae94751cd9"
+  "archiveName": "libvgmplay-1.2.0-rc.1-windows-x64.zip",
+  "url": "https://github.com/ACoward-Kakuyomu/libvgmplay/releases/download/v1.2.0-rc.1/libvgmplay-1.2.0-rc.1-windows-x64.zip",
+  "archiveSha256": "cc613379a8badbcae2108c1b52f2da65ac3ece51cb04fc621d375c16ad9568ab",
+  "dllSha256": "5965c34b10ced1d7bd6f9afea740a443afdc7cbac229a92c80c1c3b495ac156b"
 }

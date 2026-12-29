@@ -220,16 +220,95 @@ public enum VgmChipId : uint
     Msm5232 = 0x2D,
     Bsmt2000 = 0x2E,
     Ics2115 = 0x2F,
+    // Player 1.6 pseudo track IDs (SPC / PSF1), not plugin chip IDs.
+    S_Dsp = 0xF0,
+    Ps1Spu = 0xF1,
+}
+
+public enum VgmPlayerFormat : uint
+{
+    Vgm = 1,
+    S98 = 2,
+    Kss = 3,
+    Hes = 4,
+    Nsf = 5,
+    Spc = 6,
+    Psf1 = 7,
+}
+
+[Flags]
+public enum VgmProgramOptionFields : uint
+{
+    None = 0,
+    Song = 1,
+    Duration = 2,
+    Fade = 4,
+}
+
+public enum VgmTimeSource : uint
+{
+    Absent = 0,
+    Default = 1,
+    Tag = 2,
+    Explicit = 3,
+    Playlist = 4,
+}
+
+[Flags]
+public enum VgmSongValidFields : ulong
+{
+    None = 0,
+    Title = 1,
+    Artist = 2,
+    Duration = 4,
+    Fade = 8,
+    Intro = 16,
+    Loop = 32,
+    Repeat = 64,
+    Type = 128,
+}
+
+public enum VgmPlaylistEncoding : uint
+{
+    M3u = 1,
+    M3u8 = 2,
+}
+
+public static class VgmPlayerFormatExtensions
+{
+    public static bool IsProgramFormat(this VgmPlayerFormat format) => format switch
+    {
+        VgmPlayerFormat.Kss => true,
+        VgmPlayerFormat.Hes => true,
+        VgmPlayerFormat.Nsf => true,
+        VgmPlayerFormat.Spc => true,
+        VgmPlayerFormat.Psf1 => true,
+        _ => false,
+    };
+
+    public static string GetShortName(this VgmPlayerFormat format) => format switch
+    {
+        VgmPlayerFormat.Vgm => "VGM",
+        VgmPlayerFormat.S98 => "S98",
+        VgmPlayerFormat.Kss => "KSS",
+        VgmPlayerFormat.Hes => "HES",
+        VgmPlayerFormat.Nsf => "NSF",
+        VgmPlayerFormat.Spc => "SPC",
+        VgmPlayerFormat.Psf1 => "PSF1",
+        _ => format.ToString().ToUpperInvariant(),
+    };
 }
 
 public static class VgmConstants
 {
     public const uint PlayerMajor = 1;
-    public const uint PlayerMinor = 4;
+    public const uint PlayerMinor = 6;
     public const uint PcmApiMajor = 1;
     public const uint PcmApiMinor = 0;
     public const uint PeakApiMajor = 1;
     public const uint PeakApiMinor = 0;
+    public const uint SongApiMajor = 1;
+    public const uint SongApiMinor = 0;
     public const int MaxChannels = 16;
     public const uint AllInstances = uint.MaxValue;
     public const uint MaxChipId = (uint)VgmChipId.Ics2115;
@@ -313,6 +392,8 @@ public static class VgmChipNames
         (0x2D, 0) => "MSM5232",
         (0x2E, 0) => "BSMT2000",
         (0x2F, 0) => "ICS2115",
+        (0xF0, 0) => "S-DSP",
+        (0xF1, 0) => "PlayStation SPU",
         _ => $"Unknown (0x{chipId:X2}/{variant})",
     };
 
@@ -386,5 +467,7 @@ public static class VgmChipNames
         (0x2D, 0, "MSM5232"),
         (0x2E, 0, "BSMT2000"),
         (0x2F, 0, "ICS2115"),
+        (0xF0, 0, "S-DSP"),
+        (0xF1, 0, "PlayStation SPU"),
     ];
 }

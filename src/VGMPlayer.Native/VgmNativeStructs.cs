@@ -364,6 +364,137 @@ public unsafe struct VgmPlayerPeakApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerFormatInfo
+{
+    public uint StructSize;
+    public uint Format;
+    public uint FormatVersion;
+    public uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerProgramOptions
+{
+    public uint StructSize;
+    public uint Fields;
+    public uint Song;
+    public uint Reserved;
+    public ulong DurationMs;
+    public ulong FadeMs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerNsfMix
+{
+    public uint StructSize;
+    public uint DeclaredMask;
+    public uint SynchronousMask;
+    public uint Reserved;
+    public double ApuGain;
+    public fixed double ExpansionGain[6];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerProgramInfo
+{
+    public uint StructSize;
+    public uint First;
+    public uint Last;
+    public uint Initial;
+    public uint Selected;
+    public uint HasCount;
+    public uint Count;
+    public uint Resources;
+    public uint Missing;
+    public uint DurationSource;
+    public uint FadeSource;
+    public uint Unbounded;
+    public ulong DurationMs;
+    public ulong FadeMs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerResource
+{
+    public uint StructSize;
+    public uint Supplied;
+    public IntPtr Name;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerCatalog
+{
+    public uint StructSize;
+    public uint First;
+    public uint Last;
+    public uint Initial;
+    public uint HasCount;
+    public uint Count;
+    public uint ListCount;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlayerSong
+{
+    public uint StructSize;
+    public uint SongId;
+    public ulong ValidFields;
+    public VgmPlayerBytes Title;
+    public VgmPlayerBytes Artist;
+    public ulong DurationMs;
+    public ulong FadeMs;
+    public ulong IntroMs;
+    public ulong LoopMs;
+    public uint RepeatCount;
+    public uint RawType;
+    public uint TitleSource;
+    public uint ArtistSource;
+    public uint DurationSource;
+    public uint FadeSource;
+    public uint IntroSource;
+    public uint LoopSource;
+    public uint RepeatSource;
+    public uint TypeSource;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlaylistEntryRaw
+{
+    public uint StructSize;
+    public uint HasSong;
+    public VgmPlayerBytes File;
+    public VgmPlayerBytes Format;
+    public VgmPlayerBytes Number;
+    public VgmPlayerSong Song;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VgmPlaylistDiagnosticRaw
+{
+    public uint StructSize;
+    public uint Line;
+    public ulong Offset;
+    public IntPtr Message;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VgmPlayerSongApiV1
+{
+    public uint StructSize;
+    public uint Major;
+    public uint Minor;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerCatalog*, int> Catalog;
+    public delegate* unmanaged[Cdecl]<IntPtr, uint, VgmPlayerSong*, int> SongAt;
+    public delegate* unmanaged[Cdecl]<IntPtr, uint, VgmPlayerSong*, int> SongInfo;
+    public delegate* unmanaged[Cdecl]<VgmPlayerBytes, uint, IntPtr*, VgmPlaylistDiagnosticRaw*, int> ParsePlaylist;
+    public delegate* unmanaged[Cdecl]<IntPtr, void> DestroyPlaylist;
+    public delegate* unmanaged[Cdecl]<IntPtr, uint*, int> PlaylistCount;
+    public delegate* unmanaged[Cdecl]<IntPtr, uint, VgmPlaylistEntryRaw*, int> PlaylistEntry;
+    public delegate* unmanaged[Cdecl]<IntPtr, IntPtr, uint, VgmPlayerProgramOptions*, VgmPlayerSong*, int> Resolve;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerOptions*, VgmPlayerProgramOptions*, IntPtr, uint, int> OpenEntry;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct VgmPlayerApiV1
 {
     public uint StructSize;
@@ -403,4 +534,11 @@ public unsafe struct VgmPlayerApiV1
     public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPcmApiV1*> Pcm;
     public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerPeakApiV1*> Peaks;
     public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerOptions*, VgmPlayerBytes, uint*, int> OpenWithOpl4Rom;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerFormatInfo*, int> FormatInfo;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerProgramInfo*, int> ProgramInfo;
+    public delegate* unmanaged[Cdecl]<IntPtr, uint, VgmPlayerResource*, int> ResourceName;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerBytes, VgmPlayerBytes, int> AddResource;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerOptions*, VgmPlayerProgramOptions*, int> OpenProgram;
+    public delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerSongApiV1*> Songs;
+    public delegate* unmanaged[Cdecl]<IntPtr, VgmPlayerNsfMix*, int> NsfMix;
 }

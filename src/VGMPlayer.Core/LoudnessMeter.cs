@@ -278,21 +278,7 @@ public static class LoudnessAnalyzer
         using var player = new VgmPlayerHandle();
         player.AddStandard();
         player.Probe(data, settings.ParseMode, limits);
-        var info = player.GetInfo();
-
-        ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
-
-        var opts = new VgmOpenConfig
-        {
-            Rate = analysisRate,
-            LoopMode = VgmLoopMode.Repeat,
-            Quality = VgmQuality.Linear, // faster offline analysis with negligible LUFS impact
-            Repeats = 0,                 // measure single pass (intro + loop once if looped)
-            LimitTicks = 0,
-            FadeSeconds = 0,
-            MasterGain = 1.0,
-        };
-        ExternalBankLoader.OpenWithBanks(player, opts, settings.Banks);
+        ulong measuredTicks = ChiptuneTrackOpener.OpenForAnalysis(player, settings, analysisRate);
 
         var analyzedCores = player.GetTracks()
             .Select(t => new ResolvedChipCoreVersion(
@@ -337,7 +323,7 @@ public static class LoudnessAnalyzer
             integrated,
             truePeak.MaxTruePeakDb,
             samplePeakDb,
-            info.Ticks,
+            measuredTicks,
             settings.ComputeAnalysisConfigHash(),
             analyzedCores);
     }

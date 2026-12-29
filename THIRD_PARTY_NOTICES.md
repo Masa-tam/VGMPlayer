@@ -8,7 +8,7 @@ The following third-party software components are used and/or bundled with binar
 ## libvgmplay (`vgmplay.dll`)
 
 - Project: https://github.com/ACoward-Kakuyomu/libvgmplay
-- License: MIT License (with additional third-party sound core licenses: MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Apache-2.0)
+- License: MIT License (with additional third-party sound core and text table licenses: MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Zlib, Apache-2.0, Unicode-3.0)
 - Full license text and detailed component notices are distributed in:
   - `THIRD_PARTY/libvgmplay/LICENSE`
   - `THIRD_PARTY/libvgmplay/THIRD_PARTY_NOTICES.md`

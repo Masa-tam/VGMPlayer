@@ -11,14 +11,22 @@ public sealed unsafe class VgmPlayLibrary
     internal VgmPlayerApiV1* Api { get; }
     internal VgmPlayerPcmApiV1* PcmApi { get; }
     internal VgmPlayerPeakApiV1* PeakApi { get; }
+    internal VgmPlayerSongApiV1* SongApi { get; }
     public string LoadedPath { get; }
 
-    private VgmPlayLibrary(IntPtr handle, VgmPlayerApiV1* api, VgmPlayerPcmApiV1* pcmApi, VgmPlayerPeakApiV1* peakApi, string loadedPath)
+    private VgmPlayLibrary(
+        IntPtr handle,
+        VgmPlayerApiV1* api,
+        VgmPlayerPcmApiV1* pcmApi,
+        VgmPlayerPeakApiV1* peakApi,
+        VgmPlayerSongApiV1* songApi,
+        string loadedPath)
     {
         Handle = handle;
         Api = api;
         PcmApi = pcmApi;
         PeakApi = peakApi;
+        SongApi = songApi;
         LoadedPath = loadedPath;
     }
 
@@ -68,7 +76,17 @@ public sealed unsafe class VgmPlayLibrary
                         $"Incompatible vgmplay.dll Peak API: expected {VgmConstants.PeakApiMajor}.{VgmConstants.PeakApiMinor} (size >= {sizeof(VgmPlayerPeakApiV1)}).");
                 }
 
-                _instance = new VgmPlayLibrary(handle, api, pcmApi, peakApi, candidate);
+                VgmPlayerSongApiV1* songApi = api->Songs(VgmConstants.SongApiMajor, VgmConstants.SongApiMinor);
+                if (songApi == null ||
+                    songApi->Major != VgmConstants.SongApiMajor ||
+                    songApi->Minor != VgmConstants.SongApiMinor ||
+                    songApi->StructSize < (uint)sizeof(VgmPlayerSongApiV1))
+                {
+                    throw new InvalidOperationException(
+                        $"Incompatible vgmplay.dll Song API: expected {VgmConstants.SongApiMajor}.{VgmConstants.SongApiMinor} (size >= {sizeof(VgmPlayerSongApiV1)}).");
+                }
+
+                _instance = new VgmPlayLibrary(handle, api, pcmApi, peakApi, songApi, candidate);
                 return _instance;
             }
             catch

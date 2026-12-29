@@ -7,7 +7,7 @@ namespace VGMPlayer.Data;
 
 public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
 {
-    private const int CurrentSchemaVersion = 3;
+    private const int CurrentSchemaVersion = 4;
     private readonly string _connectionString;
     private readonly object _sync = new();
 
@@ -61,7 +61,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             cmd.CommandText = """
                 CREATE TABLE IF NOT EXISTS tracks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    path TEXT NOT NULL UNIQUE,
+                    path TEXT NOT NULL,
                     file_size INTEGER NOT NULL DEFAULT 0,
                     mtime_utc TEXT NOT NULL DEFAULT '',
                     vgm_version INTEGER NOT NULL DEFAULT 0,
@@ -80,7 +80,16 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                     notes TEXT NOT NULL DEFAULT '',
                     warning_count INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'Ok',
-                    added_at TEXT NOT NULL
+                    added_at TEXT NOT NULL,
+                    format_id INTEGER NOT NULL DEFAULT 1,
+                    subsong INTEGER NOT NULL DEFAULT -1,
+                    song_count INTEGER NOT NULL DEFAULT 1,
+                    default_song INTEGER NOT NULL DEFAULT 0,
+                    first_song INTEGER NOT NULL DEFAULT 0,
+                    last_song INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    fade_ms INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(path, subsong)
                 );
 
                 CREATE TABLE IF NOT EXISTS track_chips (
@@ -211,6 +220,96 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             }
         }
 
+        if (schemaVersion < 4)
+        {
+            var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var infoCmd = conn.CreateCommand())
+            {
+                infoCmd.CommandText = "PRAGMA table_info(tracks);";
+                using var r = infoCmd.ExecuteReader();
+                while (r.Read())
+                    existingCols.Add(r.GetString(1));
+            }
+
+            if (!existingCols.Contains("format_id") || !existingCols.Contains("subsong"))
+            {
+                using (var fkOff = conn.CreateCommand())
+                {
+                    fkOff.CommandText = "PRAGMA foreign_keys = OFF;";
+                    fkOff.ExecuteNonQuery();
+                }
+
+                try
+                {
+                    using var tx = conn.BeginTransaction();
+                    using (var migCmd = conn.CreateCommand())
+                    {
+                        migCmd.Transaction = tx;
+                        migCmd.CommandText = """
+                            CREATE TABLE tracks_v4 (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                path TEXT NOT NULL,
+                                file_size INTEGER NOT NULL DEFAULT 0,
+                                mtime_utc TEXT NOT NULL DEFAULT '',
+                                vgm_version INTEGER NOT NULL DEFAULT 0,
+                                ticks INTEGER NOT NULL DEFAULT 0,
+                                loop_ticks INTEGER NOT NULL DEFAULT 0,
+                                title_en TEXT NOT NULL DEFAULT '',
+                                title_jp TEXT NOT NULL DEFAULT '',
+                                game_en TEXT NOT NULL DEFAULT '',
+                                game_jp TEXT NOT NULL DEFAULT '',
+                                system_en TEXT NOT NULL DEFAULT '',
+                                system_jp TEXT NOT NULL DEFAULT '',
+                                author_en TEXT NOT NULL DEFAULT '',
+                                author_jp TEXT NOT NULL DEFAULT '',
+                                release_date TEXT NOT NULL DEFAULT '',
+                                creator TEXT NOT NULL DEFAULT '',
+                                notes TEXT NOT NULL DEFAULT '',
+                                warning_count INTEGER NOT NULL DEFAULT 0,
+                                status TEXT NOT NULL DEFAULT 'Ok',
+                                added_at TEXT NOT NULL,
+                                format_id INTEGER NOT NULL DEFAULT 1,
+                                subsong INTEGER NOT NULL DEFAULT -1,
+                                song_count INTEGER NOT NULL DEFAULT 1,
+                                default_song INTEGER NOT NULL DEFAULT 0,
+                                first_song INTEGER NOT NULL DEFAULT 0,
+                                last_song INTEGER NOT NULL DEFAULT 0,
+                                duration_ms INTEGER NOT NULL DEFAULT 0,
+                                fade_ms INTEGER NOT NULL DEFAULT 0,
+                                UNIQUE(path, subsong)
+                            );
+
+                            INSERT INTO tracks_v4 (
+                                id, path, file_size, mtime_utc, vgm_version, ticks, loop_ticks,
+                                title_en, title_jp, game_en, game_jp, system_en, system_jp,
+                                author_en, author_jp, release_date, creator, notes,
+                                warning_count, status, added_at,
+                                format_id, subsong, song_count, default_song, first_song, last_song, duration_ms, fade_ms
+                            )
+                            SELECT
+                                id, path, file_size, mtime_utc, vgm_version, ticks, loop_ticks,
+                                title_en, title_jp, game_en, game_jp, system_en, system_jp,
+                                author_en, author_jp, release_date, creator, notes,
+                                warning_count, status, added_at,
+                                1, -1, 1, 0, 0, 0, 0, 0
+                            FROM tracks;
+
+                            DROP TABLE tracks;
+                            ALTER TABLE tracks_v4 RENAME TO tracks;
+                            """;
+                        migCmd.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                }
+                finally
+                {
+                    using var fkOn = conn.CreateCommand();
+                    fkOn.CommandText = "PRAGMA foreign_keys = ON;";
+                    fkOn.ExecuteNonQuery();
+                }
+            }
+        }
+
         if (schemaVersion < CurrentSchemaVersion)
         {
             using var setVer = conn.CreateCommand();
@@ -249,6 +348,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         t.title_en, t.title_jp, t.game_en, t.game_jp, t.system_en, t.system_jp,
         t.author_en, t.author_jp, t.release_date, t.creator, t.notes,
         t.warning_count, t.status, t.added_at,
+        t.format_id, t.subsong, t.song_count, t.default_song, t.first_song, t.last_song, t.duration_ms, t.fade_ms,
         a.config_hash, a.integrated_lufs, a.true_peak_db, a.sample_peak_db, a.measured_ticks, a.analyzed_at, a.cores_json,
         o.json_data
         """;
@@ -272,9 +372,10 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                 existingCmd.CommandText = """
                     SELECT id, file_size, mtime_utc, ticks, loop_ticks
                     FROM tracks
-                    WHERE path = $path;
+                    WHERE path = $path AND subsong = $subsong;
                     """;
                 existingCmd.Parameters.AddWithValue("$path", fullPath);
+                existingCmd.Parameters.AddWithValue("$subsong", track.Subsong);
                 using var reader = existingCmd.ExecuteReader();
                 if (reader.Read())
                 {
@@ -297,14 +398,16 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                         path, file_size, mtime_utc, vgm_version, ticks, loop_ticks,
                         title_en, title_jp, game_en, game_jp, system_en, system_jp,
                         author_en, author_jp, release_date, creator, notes,
-                        warning_count, status, added_at
+                        warning_count, status, added_at,
+                        format_id, subsong, song_count, default_song, first_song, last_song, duration_ms, fade_ms
                     ) VALUES (
                         $path, $size, $mtime, $ver, $ticks, $loop,
                         $te, $tj, $ge, $gj, $se, $sj,
                         $ae, $aj, $date, $creator, $notes,
-                        $warn, $status, $added
+                        $warn, $status, $added,
+                        $fmt, $subsong, $scnt, $dsong, $fsong, $lsong, $durms, $fadems
                     )
-                    ON CONFLICT(path) DO UPDATE SET
+                    ON CONFLICT(path, subsong) DO UPDATE SET
                         file_size = excluded.file_size,
                         mtime_utc = excluded.mtime_utc,
                         vgm_version = excluded.vgm_version,
@@ -322,7 +425,14 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                         creator = excluded.creator,
                         notes = excluded.notes,
                         warning_count = excluded.warning_count,
-                        status = excluded.status
+                        status = excluded.status,
+                        format_id = excluded.format_id,
+                        song_count = excluded.song_count,
+                        default_song = excluded.default_song,
+                        first_song = excluded.first_song,
+                        last_song = excluded.last_song,
+                        duration_ms = excluded.duration_ms,
+                        fade_ms = excluded.fade_ms
                     RETURNING id;
                     """;
                 cmd.Parameters.AddWithValue("$path", fullPath);
@@ -345,6 +455,14 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                 cmd.Parameters.AddWithValue("$warn", track.WarningCount);
                 cmd.Parameters.AddWithValue("$status", track.Status);
                 cmd.Parameters.AddWithValue("$added", string.IsNullOrEmpty(track.AddedAt) ? now : track.AddedAt);
+                cmd.Parameters.AddWithValue("$fmt", (long)track.Format);
+                cmd.Parameters.AddWithValue("$subsong", track.Subsong);
+                cmd.Parameters.AddWithValue("$scnt", (long)track.SongCount);
+                cmd.Parameters.AddWithValue("$dsong", (long)track.DefaultSong);
+                cmd.Parameters.AddWithValue("$fsong", (long)track.FirstSong);
+                cmd.Parameters.AddWithValue("$lsong", (long)track.LastSong);
+                cmd.Parameters.AddWithValue("$durms", (long)track.DurationMs);
+                cmd.Parameters.AddWithValue("$fadems", (long)track.FadeMs);
 
                 track.Id = Convert.ToInt64(cmd.ExecuteScalar());
             }
@@ -450,7 +568,7 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
         }
     }
 
-    public TrackRecord? GetTrackByPath(string path)
+    public TrackRecord? GetTrackByPath(string path, int subsong = -1)
     {
         string full = Path.GetFullPath(path);
         lock (_sync)
@@ -462,9 +580,10 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
                 FROM tracks t
                 LEFT JOIN track_analysis a ON a.track_id = t.id
                 LEFT JOIN track_overrides o ON o.track_id = t.id
-                WHERE t.path = $path COLLATE NOCASE;
+                WHERE t.path = $path COLLATE NOCASE AND t.subsong = $subsong;
                 """;
             cmd.Parameters.AddWithValue("$path", full);
+            cmd.Parameters.AddWithValue("$subsong", subsong);
             using var reader = cmd.ExecuteReader();
             if (!reader.Read())
                 return null;
@@ -991,7 +1110,8 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
     public static TrackPlaybackSettings ResolvePlaybackSettings(
         TrackRecord track,
         AppSettings app,
-        double? playlistMeasuredLufs = null)
+        double? playlistMeasuredLufs = null,
+        int? subsongOverride = null)
     {
         var ov = track.Override;
 
@@ -1052,9 +1172,28 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             }
         }
 
+        ulong? progDurMs = null;
+        ulong? progFadeMs = null;
+        if (track.IsProgramFormat)
+        {
+            if (ov?.DurationSeconds is { } d && d > 0)
+                progDurMs = (ulong)Math.Round(d * 1000.0);
+            else if (track.DurationMs > 0)
+                progDurMs = track.DurationMs;
+
+            if (ov?.FadeSeconds is { } f && f >= 0)
+                progFadeMs = (ulong)Math.Round(f * 1000.0);
+            else if (track.FadeMs > 0)
+                progFadeMs = track.FadeMs;
+        }
+
         var draft = new TrackPlaybackSettings
         {
             FilePath = track.Path,
+            Format = track.Format,
+            Subsong = subsongOverride ?? track.Subsong,
+            ProgramDurationMs = progDurMs,
+            ProgramFadeMs = progFadeMs,
             ParseMode = ov?.ParseMode ?? app.DefaultParseMode,
             LoopMode = ov?.LoopMode ?? app.DefaultLoopMode,
             Repeats = ov?.Repeats ?? app.DefaultRepeats,
@@ -1290,24 +1429,32 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             WarningCount = r.GetInt32(o + 18),
             Status = r.GetString(o + 19),
             AddedAt = r.GetString(o + 20),
+            Format = (VgmPlayerFormat)r.GetInt64(o + 21),
+            Subsong = r.GetInt32(o + 22),
+            SongCount = (uint)r.GetInt64(o + 23),
+            DefaultSong = (uint)r.GetInt64(o + 24),
+            FirstSong = (uint)r.GetInt64(o + 25),
+            LastSong = (uint)r.GetInt64(o + 26),
+            DurationMs = (ulong)r.GetInt64(o + 27),
+            FadeMs = (ulong)r.GetInt64(o + 28),
         };
 
-        if (!r.IsDBNull(o + 21))
+        if (!r.IsDBNull(o + 29))
         {
             rec.Analysis = new TrackAnalysisRecord(
                 rec.Id,
-                r.GetString(o + 21),
-                r.GetDouble(o + 22),
-                r.GetDouble(o + 23),
-                r.GetDouble(o + 24),
-                (ulong)r.GetInt64(o + 25),
-                r.GetString(o + 26),
-                r.IsDBNull(o + 27) ? string.Empty : r.GetString(o + 27));
+                r.GetString(o + 29),
+                r.GetDouble(o + 30),
+                r.GetDouble(o + 31),
+                r.GetDouble(o + 32),
+                (ulong)r.GetInt64(o + 33),
+                r.GetString(o + 34),
+                r.IsDBNull(o + 35) ? string.Empty : r.GetString(o + 35));
         }
 
-        if (!r.IsDBNull(o + 28))
+        if (!r.IsDBNull(o + 36))
         {
-            rec.Override = JsonSerializer.Deserialize<TrackOverrideRecord>(r.GetString(o + 28), JsonOpts);
+            rec.Override = JsonSerializer.Deserialize<TrackOverrideRecord>(r.GetString(o + 36), JsonOpts);
         }
 
         return rec;

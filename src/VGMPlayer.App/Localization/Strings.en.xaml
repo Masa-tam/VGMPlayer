@@ -16,7 +16,7 @@
 
     <!-- MainWindow Toolbar -->
     <sys:String x:Key="Str_Main_AddFiles">+ Files</sys:String>
-    <sys:String x:Key="Str_Main_AddFilesTip">Add VGM/VGZ files</sys:String>
+    <sys:String x:Key="Str_Main_AddFilesTip">Add VGM / VGZ / S98 / KSS / HES / NSF / SPC / PSF1 files</sys:String>
     <sys:String x:Key="Str_Main_AddFolder">+ Folder</sys:String>
     <sys:String x:Key="Str_Main_AddFolderTip">Recursively scan and add a folder</sys:String>
     <sys:String x:Key="Str_Main_SearchTip">Search by title / game / author / notes / path</sys:String>
@@ -51,12 +51,14 @@
     <sys:String x:Key="Str_Main_Col_Game">Game</sys:String>
     <sys:String x:Key="Str_Main_Col_Author">Author</sys:String>
     <sys:String x:Key="Str_Main_Col_Chips">Chips</sys:String>
+    <sys:String x:Key="Str_Main_Col_Format">Format</sys:String>
     <sys:String x:Key="Str_Main_Col_Duration">Time</sys:String>
     <sys:String x:Key="Str_Main_Col_Status">Status</sys:String>
     <sys:String x:Key="Str_Main_Ctx_Play">Play</sys:String>
     <sys:String x:Key="Str_Main_Ctx_AddToPlaylist">Add to Playlist</sys:String>
     <sys:String x:Key="Str_Main_Ctx_RemoveFromPlaylist">Remove from Playlist</sys:String>
     <sys:String x:Key="Str_Main_Ctx_TrackOverride">Track Settings / Details / Warnings...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExpandSubsongs">Expand Subsongs into Library...</sys:String>
     <sys:String x:Key="Str_Main_Ctx_Reanalyze">Re-analyze LUFS</sys:String>
     <sys:String x:Key="Str_Main_Ctx_ExportWav">Export WAV...</sys:String>
     <sys:String x:Key="Str_Main_Ctx_DeleteFromLibrary">Remove from Library (keep files)</sys:String>
@@ -99,7 +101,9 @@
     <sys:String x:Key="Str_Trans_LoudnessModeTip">Switch Loudness Scope (Track / Playlist)</sys:String>
     <sys:String x:Key="Str_Trans_MuteTip">Mute</sys:String>
     <sys:String x:Key="Str_Status_ParseModeTip">Toggle default parse mode (Compat / Strict)</sys:String>
-    <sys:String x:Key="Str_Status_Ready">Ready (drag &amp; drop VGM / VGZ files or folders to register)</sys:String>
+    <sys:String x:Key="Str_Status_Ready">Ready (drag &amp; drop VGM / VGZ / S98 / KSS / HES / NSF / SPC / PSF1 files or folders to register)</sys:String>
+    <sys:String x:Key="Str_Main_SubsongPrevTip">Previous Subsong</sys:String>
+    <sys:String x:Key="Str_Main_SubsongNextTip">Next Subsong</sys:String>
 
     <!-- SettingsDialog -->
     <sys:String x:Key="Str_Set_Title">Settings</sys:String>
@@ -152,6 +156,7 @@
     <sys:String x:Key="Str_Ov_Note">Leave blank or set to "Use Default" to inherit global app settings.</sys:String>
     <sys:String x:Key="Str_Ov_UseDefault">Use Default</sys:String>
     <sys:String x:Key="Str_Ov_TargetLufs">Target LUFS (override)</sys:String>
+    <sys:String x:Key="Str_Ov_ProgramDuration">Duration (sec, program formats)</sys:String>
     <sys:String x:Key="Str_Ov_ParseMode">Parse Mode</sys:String>
     <sys:String x:Key="Str_Ov_ParseCompat">Compat</sys:String>
     <sys:String x:Key="Str_Ov_ParseStrict">Strict</sys:String>

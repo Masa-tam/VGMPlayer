@@ -41,6 +41,8 @@ public partial class MainWindow : Window
     private readonly Random _rng = new();
 
     private long? _activePlaylistId;
+    private long? _currentPlayingTrackId;
+    private int _currentPlayingSubsong = -1;
     private List<ChipFilterCondition> _chipFilters = [];
     private bool _matchAllChips = true;
     private bool _dualChipOnly;
@@ -330,13 +332,15 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(snap.CurrentFilePath) || snap.Status is PlaybackStatus.Stopped or PlaybackStatus.Error)
             return;
 
-        var current = _db.GetTrackByPath(snap.CurrentFilePath);
+        TrackRecord? current = _currentPlayingTrackId.HasValue
+            ? _db.GetTrackById(_currentPlayingTrackId.Value)
+            : _db.GetTrackByPath(snap.CurrentFilePath, snap.ActiveSubsong);
         if (current is null)
             return;
 
         double? playlistLufs = ResolvePlaylistLufs(_playQueuePlaylistId);
-        var eff = VgmDatabase.ResolvePlaybackSettings(current, _settings, playlistLufs);
-        _engine.UpdateCurrentTrackLoudness(current.Path, eff.TargetLufs, eff.MeasuredLufs);
+        var eff = VgmDatabase.ResolvePlaybackSettings(current, _settings, playlistLufs, _currentPlayingSubsong >= 0 ? _currentPlayingSubsong : null);
+        _engine.UpdateCurrentTrackLoudness(current.Path, eff.TargetLufs, eff.MeasuredLufs, eff.Subsong);
     }
 
     private void UpdateViewHeaderText()
@@ -426,6 +430,7 @@ public partial class MainWindow : Window
             NowTitleText.Text = AppLanguage.T("再生停止中", "Stopped");
             NowSubText.Text = string.Empty;
             NowGainInfoText.Text = string.Empty;
+            SubsongBar.Visibility = Visibility.Collapsed;
         }
         else
         {
@@ -433,12 +438,25 @@ public partial class MainWindow : Window
             NowSubText.Text = string.Join(" — ", new[] { snap.Game, snap.Author }.Where(s => !string.IsNullOrWhiteSpace(s)));
             string fadeTag = snap.Fading ? AppLanguage.T(" [フェードアウト中]", " [Fading Out]") : string.Empty;
             string loopTag = snap.CompletedLoops > 0 ? $" [Loop {snap.CompletedLoops}]" : string.Empty;
+            string fmtTag = snap.Format != VgmPlayerFormat.Vgm ? $"  |  {new VgmFormatInfo(snap.Format, snap.FormatVersion).FormatLabel}" : string.Empty;
             string lufsScope = _settings.LoudnessMode == LoudnessNormalizationMode.Playlist && _playQueuePlaylistId.HasValue
                 ? "PL"
                 : AppLanguage.T("曲", "Trk");
             NowGainInfoText.Text = AppLanguage.T(
-                $"LUFS補正({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}",
-                $"LUFS Gain ({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQ Preamp: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{loopTag}{fadeTag}");
+                $"LUFS補正({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQプリアンプ: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{fmtTag}{loopTag}{fadeTag}",
+                $"LUFS Gain ({lufsScope}): {snap.AppliedLoudnessGainDb:+0.0;-0.0;0.0} dB  |  EQ Preamp: {snap.EffectivePreampDb:+0.0;-0.0;0.0} dB  |  {snap.SampleRate} Hz{fmtTag}{loopTag}{fadeTag}");
+            if (snap.SupportsSubsongs && snap.ActiveSubsong >= 0)
+            {
+                SubsongBar.Visibility = Visibility.Visible;
+                string totalLabel = snap.HasSubsongCount ? snap.SubsongCount.ToString() : $"{snap.SubsongLast + 1}?";
+                SubsongText.Text = AppLanguage.T(
+                    $"曲 {snap.ActiveSubsong + 1} / {totalLabel}",
+                    $"Song {snap.ActiveSubsong + 1} / {totalLabel}");
+            }
+            else
+            {
+                SubsongBar.Visibility = Visibility.Collapsed;
+            }
             _trayIcon?.UpdateTooltip($"VGMPlayer - {snap.Title}");
         }
 
@@ -1597,11 +1615,43 @@ public partial class MainWindow : Window
                 _shuffleQueue.Reset(_playQueue.Count, _playQueueIndex, _rng);
         }
 
+        _currentPlayingTrackId = track.Id;
+        _currentPlayingSubsong = track.Subsong;
         var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, ResolvePlaylistLufs(_playQueuePlaylistId));
         _engine.Play(eff);
         _analyzer.EnqueueIfNeeded(track, _settings, priority: true);
         StatusMessageText.Text = AppLanguage.T($"再生中: {track.DisplayTitle}", $"Playing: {track.DisplayTitle}");
     }
+
+    private void SwitchActiveSubsong(int delta)
+    {
+        var snap = _engine.GetSnapshot();
+        if (!snap.SupportsSubsongs || snap.ActiveSubsong < 0 || !_currentPlayingTrackId.HasValue)
+            return;
+
+        var track = _db.GetTrackById(_currentPlayingTrackId.Value);
+        if (track is null || track.IsMissing)
+            return;
+
+        int first = (int)snap.SubsongFirst;
+        int last = (int)snap.SubsongLast;
+        if (last <= first)
+            return;
+
+        int target = snap.ActiveSubsong + delta;
+        if (target < first) target = last;
+        if (target > last) target = first;
+
+        _currentPlayingSubsong = target;
+        var eff = VgmDatabase.ResolvePlaybackSettings(track, _settings, ResolvePlaylistLufs(_playQueuePlaylistId), subsongOverride: target);
+        _engine.Play(eff);
+        StatusMessageText.Text = AppLanguage.T(
+            $"再生中: {track.DisplayTitle} (#{target + 1})",
+            $"Playing: {track.DisplayTitle} (#{target + 1})");
+    }
+
+    private void SubsongPrev_Click(object sender, RoutedEventArgs e) => SwitchActiveSubsong(-1);
+    private void SubsongNext_Click(object sender, RoutedEventArgs e) => SwitchActiveSubsong(1);
 
     private void OnTrackEnded()
     {
@@ -1884,7 +1934,9 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Filter = AppLanguage.T("VGM / VGZ ファイル (*.vgm;*.vgz)|*.vgm;*.vgz|すべて|*.*", "VGM / VGZ Files (*.vgm;*.vgz)|*.vgm;*.vgz|All Files|*.*"),
+            Filter = AppLanguage.T(
+                "対応チップチューン (*.vgm;*.vgz;*.s98;*.kss;*.hes;*.nsf;*.spc;*.psf;*.minipsf)|*.vgm;*.vgz;*.s98;*.kss;*.hes;*.nsf;*.spc;*.psf;*.minipsf|VGM / VGZ (*.vgm;*.vgz)|*.vgm;*.vgz|S98 (*.s98)|*.s98|KSS (*.kss)|*.kss|HES (*.hes)|*.hes|NSF (*.nsf)|*.nsf|SPC (*.spc)|*.spc|PSF1 / MiniPSF (*.psf;*.minipsf)|*.psf;*.minipsf|すべて|*.*",
+                "Supported Chiptunes (*.vgm;*.vgz;*.s98;*.kss;*.hes;*.nsf;*.spc;*.psf;*.minipsf)|*.vgm;*.vgz;*.s98;*.kss;*.hes;*.nsf;*.spc;*.psf;*.minipsf|VGM / VGZ (*.vgm;*.vgz)|*.vgm;*.vgz|S98 (*.s98)|*.s98|KSS (*.kss)|*.kss|HES (*.hes)|*.hes|NSF (*.nsf)|*.nsf|SPC (*.spc)|*.spc|PSF1 / MiniPSF (*.psf;*.minipsf)|*.psf;*.minipsf|All Files|*.*"),
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) == true)
@@ -2116,7 +2168,7 @@ public partial class MainWindow : Window
             var trackIds = new List<long>();
             foreach (var entry in entries)
             {
-                var existing = _db.GetTrackByPath(entry.FilePath);
+                var existing = _db.GetTrackByPath(entry.FilePath, entry.Subsong);
                 if (existing is not null)
                 {
                     trackIds.Add(existing.Id);
@@ -2125,7 +2177,13 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        var scanned = await Task.Run(() => LibraryScanner.ScanFile(entry.FilePath, _settings.DefaultParseMode));
+                        var scanned = await Task.Run(() => LibraryScanner.ScanFile(
+                            entry.FilePath,
+                            _settings.DefaultParseMode,
+                            entry.Subsong,
+                            entry.Title,
+                            entry.DurationMs,
+                            entry.FadeMs));
                         long id = _db.UpsertTrack(scanned, out bool fileChanged);
                         trackIds.Add(id);
                         EnqueueTrackById(id, fileChanged, _settings);
@@ -2133,12 +2191,12 @@ public partial class MainWindow : Window
                     catch
                     {
                         // Register missing/unreadable placeholder
-                        trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Status = "エラー" }));
+                        trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Subsong = entry.Subsong, Status = "エラー" }));
                     }
                 }
                 else
                 {
-                    trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Status = "欠損" }));
+                    trackIds.Add(_db.UpsertTrack(new TrackRecord { Path = entry.FilePath, Subsong = entry.Subsong, Status = "欠損" }));
                 }
             }
 
@@ -2173,7 +2231,14 @@ public partial class MainWindow : Window
 
         try
         {
-            var entries = _visibleTracks.Select(t => new M3uEntry(t.Path, (int)Math.Round(t.Ticks / 44100.0), t.DisplayTitle)).ToList();
+            var entries = _visibleTracks.Select(t => new M3uEntry(
+                t.Path,
+                (int)Math.Round(t.Ticks / 44100.0),
+                t.DisplayTitle,
+                t.Subsong,
+                t.IsProgramFormat && t.DurationMs > 0 ? t.DurationMs : null,
+                t.IsProgramFormat && t.FadeMs > 0 ? t.FadeMs : null,
+                t.IsProgramFormat ? t.FormatShortName : null)).ToList();
             M3uPlaylistCodec.Export(dlg.FileName, entries);
             StatusMessageText.Text = AppLanguage.T($"プレイリストを出力しました: {dlg.FileName}", $"Exported playlist: {dlg.FileName}");
         }
@@ -2252,6 +2317,95 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ExpandSubsongs_Click(object sender, RoutedEventArgs e)
+    {
+        if (TrackGrid.SelectedItem is not TrackRecord track || !track.IsProgramFormat)
+        {
+            MessageBox.Show(this, AppLanguage.T("サブソング展開に対応した実行型形式（KSS / HES / NSF）を選択してください。", "Select a program-format track (KSS / HES / NSF) to expand subsongs."), Title, MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (track.IsMissing)
+        {
+            MessageBox.Show(this, AppLanguage.T("元ファイルが見つかりません。", "Source file not found."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        uint startSong = track.FirstSong;
+        uint endSong = track.LastSong;
+
+        if (track.SongCount > 1)
+        {
+            var confirm = MessageBox.Show(
+                this,
+                AppLanguage.T(
+                    $"「{track.DisplayTitle}」の全 {track.SongCount} 曲（#{startSong + 1}〜#{endSong + 1}）をサブソングとしてライブラリへ登録しますか？",
+                    $"Expand all {track.SongCount} subsongs (#{startSong + 1}-#{endSong + 1}) of \"{track.DisplayTitle}\" into the library?"),
+                AppLanguage.T("サブソング展開", "Expand Subsongs"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes)
+                return;
+        }
+        else if (endSong > startSong)
+        {
+            var prompt = new TextPromptDialog(
+                AppLanguage.T("サブソング範囲を指定", "Specify Subsong Range"),
+                AppLanguage.T(
+                    $"展開する曲番号（1始まり）または範囲（例: 1-10、最大 {endSong + 1}）:",
+                    $"Subsong number (1-based) or range to expand (e.g. 1-10, max {endSong + 1}):"),
+                "1-10")
+            { Owner = this };
+            if (prompt.ShowDialog() != true)
+                return;
+
+            string[] parts = prompt.Value.Trim().Split('-', 2);
+            if (parts.Length == 1 && uint.TryParse(parts[0].Trim(), out uint single) && single >= 1)
+            {
+                startSong = single - 1;
+                endSong = single - 1;
+            }
+            else if (parts.Length == 2 &&
+                     uint.TryParse(parts[0].Trim(), out uint s1) &&
+                     uint.TryParse(parts[1].Trim(), out uint s2) &&
+                     s1 >= 1 && s2 >= s1)
+            {
+                startSong = s1 - 1;
+                endSong = s2 - 1;
+            }
+            else
+            {
+                MessageBox.Show(this, AppLanguage.T("有効な曲番号または範囲を入力してください。", "Enter a valid subsong number or range."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+        else
+        {
+            MessageBox.Show(this, AppLanguage.T("この曲には展開可能な複数サブソングがありません。", "This track does not contain multiple subsongs to expand."), Title, MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            var parseMode = track.Override?.ParseMode ?? _settings.DefaultParseMode;
+            long? targetPlaylistId = _activePlaylistId;
+            StatusMessageText.Text = AppLanguage.T("サブソングを展開中...", "Expanding subsongs...");
+            var addedIds = await Task.Run(() =>
+                LibraryScanner.ExpandSubsongsIntoDatabase(_db, track.Path, parseMode, startSong, endSong));
+            if (targetPlaylistId.HasValue && addedIds.Count > 0)
+                _db.AddPlaylistItems(targetPlaylistId.Value, addedIds);
+
+            RefreshPlaylists();
+            RefreshTrackList();
+            StatusMessageText.Text = AppLanguage.T(
+                $"{addedIds.Count} 件のサブソングを登録しました。",
+                $"Registered {addedIds.Count} subsongs.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, AppLanguage.T($"サブソング展開に失敗しました:\n{ex.Message}", $"Failed to expand subsongs:\n{ex.Message}"), Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void ReanalyzeSelected_Click(object sender, RoutedEventArgs e)
     {
         var selected = GetSelectedTracks();
@@ -2278,7 +2432,9 @@ public partial class MainWindow : Window
             var snap = _engine.GetSnapshot();
             if (!string.IsNullOrEmpty(snap.CurrentFilePath))
             {
-                track = _db.GetTrackByPath(snap.CurrentFilePath);
+                track = _currentPlayingTrackId.HasValue
+                    ? _db.GetTrackById(_currentPlayingTrackId.Value)
+                    : _db.GetTrackByPath(snap.CurrentFilePath, snap.ActiveSubsong);
                 exportPlaylistId = _playQueuePlaylistId;
             }
         }

@@ -16,7 +16,7 @@
 
     <!-- MainWindow Toolbar -->
     <sys:String x:Key="Str_Main_AddFiles">＋ ファイル</sys:String>
-    <sys:String x:Key="Str_Main_AddFilesTip">VGM/VGZ ファイルを追加</sys:String>
+    <sys:String x:Key="Str_Main_AddFilesTip">VGM / VGZ / S98 / KSS / HES / NSF / SPC / PSF1 ファイルを追加</sys:String>
     <sys:String x:Key="Str_Main_AddFolder">＋ フォルダ</sys:String>
     <sys:String x:Key="Str_Main_AddFolderTip">フォルダを再帰的にスキャンして追加</sys:String>
     <sys:String x:Key="Str_Main_SearchTip">曲名 / ゲーム / 作曲者 / 注記 / パスで検索</sys:String>
@@ -51,12 +51,14 @@
     <sys:String x:Key="Str_Main_Col_Game">ゲーム</sys:String>
     <sys:String x:Key="Str_Main_Col_Author">作曲者</sys:String>
     <sys:String x:Key="Str_Main_Col_Chips">使用チップ</sys:String>
+    <sys:String x:Key="Str_Main_Col_Format">形式</sys:String>
     <sys:String x:Key="Str_Main_Col_Duration">時間</sys:String>
     <sys:String x:Key="Str_Main_Col_Status">状態</sys:String>
     <sys:String x:Key="Str_Main_Ctx_Play">再生</sys:String>
     <sys:String x:Key="Str_Main_Ctx_AddToPlaylist">プレイリストに追加</sys:String>
     <sys:String x:Key="Str_Main_Ctx_RemoveFromPlaylist">プレイリストから削除</sys:String>
     <sys:String x:Key="Str_Main_Ctx_TrackOverride">曲別設定 / 詳細 / 警告...</sys:String>
+    <sys:String x:Key="Str_Main_Ctx_ExpandSubsongs">サブソングをライブラリに展開...</sys:String>
     <sys:String x:Key="Str_Main_Ctx_Reanalyze">LUFS を再解析</sys:String>
     <sys:String x:Key="Str_Main_Ctx_ExportWav">WAV 出力...</sys:String>
     <sys:String x:Key="Str_Main_Ctx_DeleteFromLibrary">ライブラリから削除（登録解除のみ）</sys:String>
@@ -99,7 +101,9 @@
     <sys:String x:Key="Str_Trans_LoudnessModeTip">ラウドネス調整単位を切替（曲単位 / プレイリスト単位）</sys:String>
     <sys:String x:Key="Str_Trans_MuteTip">ミュート</sys:String>
     <sys:String x:Key="Str_Status_ParseModeTip">既定の解析モードを Compat / Strict で切替</sys:String>
-    <sys:String x:Key="Str_Status_Ready">準備完了（VGM / VGZ ファイルまたはフォルダをドラッグ＆ドロップして登録できます）</sys:String>
+    <sys:String x:Key="Str_Status_Ready">準備完了（VGM / VGZ / S98 / KSS / HES / NSF / SPC / PSF1 ファイルまたはフォルダをドラッグ＆ドロップして登録できます）</sys:String>
+    <sys:String x:Key="Str_Main_SubsongPrevTip">前のサブソング</sys:String>
+    <sys:String x:Key="Str_Main_SubsongNextTip">次のサブソング</sys:String>
 
     <!-- SettingsDialog -->
     <sys:String x:Key="Str_Set_Title">設定</sys:String>
@@ -152,6 +156,7 @@
     <sys:String x:Key="Str_Ov_Note">空欄または「既定を使用」のままにするとアプリ全体設定が使われます。</sys:String>
     <sys:String x:Key="Str_Ov_UseDefault">既定を使用</sys:String>
     <sys:String x:Key="Str_Ov_TargetLufs">目標 LUFS (個別上書き)</sys:String>
+    <sys:String x:Key="Str_Ov_ProgramDuration">演奏時間 (秒、実行型形式)</sys:String>
     <sys:String x:Key="Str_Ov_ParseMode">解析モード</sys:String>
     <sys:String x:Key="Str_Ov_ParseCompat">Compat（互換）</sys:String>
     <sys:String x:Key="Str_Ov_ParseStrict">Strict（厳密）</sys:String>

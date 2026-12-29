@@ -59,6 +59,10 @@ public sealed record ResolvedChipCoreVersion(
 public sealed record TrackPlaybackSettings
 {
     public required string FilePath { get; init; }
+    public VgmPlayerFormat? Format { get; init; }
+    public int Subsong { get; init; } = -1;
+    public ulong? ProgramDurationMs { get; init; }
+    public ulong? ProgramFadeMs { get; init; }
     public VgmParseMode ParseMode { get; init; } = VgmParseMode.Compat;
     public LoopModeSetting LoopMode { get; init; } = LoopModeSetting.Auto;
     public ulong Repeats { get; init; }
@@ -82,6 +86,10 @@ public sealed record TrackPlaybackSettings
 
         var sb = new StringBuilder();
         sb.Append("v3|").Append((int)ParseMode).Append('|');
+        if (Subsong >= 0)
+            sb.Append($"sub:{Subsong}|");
+        if (ProgramDurationMs.HasValue)
+            sb.Append($"pdur:{ProgramDurationMs.Value}|");
 
         if (hasOpna)
         {
@@ -220,6 +228,258 @@ public static class LoopOptionsBuilder
         opts.FadeSeconds = fadeSec;
 
         return new ResolvedPlaybackPlan(opts, limits, false, repeats, fadeSec, totalTicks / 44100.0);
+    }
+}
+
+public sealed record OpenPlaybackResult(
+    VgmFormatInfo FormatInfo,
+    VgmInfo Info,
+    VgmProgramInfo? ProgramInfo,
+    ResolvedPlaybackPlan Plan,
+    uint? ActiveSongId);
+
+public static class ChiptuneTrackOpener
+{
+    public const ulong DefaultAnalysisDurationMs = 180_000;
+    public const ulong MaxAnalysisDurationMs = 300_000;
+
+    public static void SupplyProgramResources(VgmPlayerHandle player, string filePath)
+    {
+        string? baseDir = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (string.IsNullOrEmpty(baseDir))
+            baseDir = Environment.CurrentDirectory;
+        string normalizedBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                + Path.DirectorySeparatorChar;
+
+        var attempted = new HashSet<string>(StringComparer.Ordinal);
+        for (int pass = 0; pass < 64; pass++)
+        {
+            var prog = player.GetProgramInfo();
+            if (prog.Missing == 0)
+                return;
+
+            var resources = player.GetResources();
+            bool addedAny = false;
+            var missingNames = new List<string>();
+
+            foreach (var res in resources)
+            {
+                if (res.Supplied)
+                    continue;
+
+                if (string.IsNullOrWhiteSpace(res.Name) ||
+                    res.Name.Contains(':') ||
+                    Path.IsPathRooted(res.Name))
+                {
+                    throw new InvalidDataException(AppLanguage.T(
+                        $"不正な依存リソース名です: {res.Name}",
+                        $"Invalid dependent resource name: {res.Name}"));
+                }
+
+                string relPath = res.Name.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+                string[] segments = relPath.Split(Path.DirectorySeparatorChar, StringSplitOptions.None);
+                if (segments.Any(s => s.Length == 0 || s == "." || s == ".."))
+                {
+                    throw new InvalidDataException(AppLanguage.T(
+                        $"不正な依存リソースパスです: {res.Name}",
+                        $"Invalid dependent resource path: {res.Name}"));
+                }
+
+                string fullCandidate = Path.GetFullPath(Path.Combine(baseDir, relPath));
+                if (!fullCandidate.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(AppLanguage.T(
+                        $"依存リソースが元ファイルのディレクトリ外を参照しています: {res.Name}",
+                        $"Dependent resource escapes the source directory: {res.Name}"));
+                }
+
+                if (!File.Exists(fullCandidate))
+                {
+                    missingNames.Add(res.Name);
+                    continue;
+                }
+
+                if (!attempted.Add(res.Name))
+                    continue;
+
+                byte[] resBytes = File.ReadAllBytes(fullCandidate);
+                player.AddResource(res.Name, resBytes);
+                addedAny = true;
+            }
+
+            if (missingNames.Count > 0 && !addedAny)
+            {
+                string joined = string.Join(", ", missingNames);
+                throw new FileNotFoundException(AppLanguage.T(
+                    $"必要な依存ファイルが見つかりません（{joined}）。元ファイルと同じ相対位置に配置してください。",
+                    $"Required dependent file(s) not found ({joined}). Place them alongside the source file."));
+            }
+
+            if (!addedAny)
+                break;
+        }
+    }
+
+    public static OpenPlaybackResult OpenForPlayback(
+        VgmPlayerHandle player,
+        ReadOnlySpan<byte> fileBytes,
+        TrackPlaybackSettings settings,
+        VgmLimitsConfig baseLimits,
+        VgmOpenConfig baseOptions)
+    {
+        var formatInfo = player.GetFormatInfo();
+        var info = player.GetInfo();
+
+        if (!formatInfo.Format.IsProgramFormat())
+        {
+            var headerLoop = formatInfo.Format == VgmPlayerFormat.Vgm
+                ? VgmHeaderReader.ReadLoopInfo(fileBytes)
+                : new VgmHeaderLoopInfo(0, 0, 0, 0);
+            var plan = LoopOptionsBuilder.Build(info, headerLoop, settings, baseLimits, baseOptions);
+            ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
+            ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
+            return new OpenPlaybackResult(formatInfo, info, null, plan, null);
+        }
+
+        SupplyProgramResources(player, settings.FilePath);
+        var initialProg = player.GetProgramInfo();
+        uint activeSong = settings.Subsong >= 0 ? (uint)settings.Subsong : initialProg.Initial;
+
+        var opts = new VgmOpenConfig
+        {
+            Rate = settings.SampleRate,
+            Quality = VgmQuality.Sinc,
+            MasterGain = 1.0,
+            FadeSeconds = 0.0,
+            LoopMode = settings.LoopMode == LoopModeSetting.Unbounded ? VgmLoopMode.Unbounded : VgmLoopMode.Auto,
+            LimitTicks = 0,
+        };
+
+        ApplyProgramCoreChoicesAndBanks(player, opts, settings);
+
+        var progOpts = new VgmProgramOpenConfig
+        {
+            SongId = activeSong,
+        };
+        if (settings.LoopMode != LoopModeSetting.Unbounded)
+        {
+            if (settings.ProgramDurationMs.HasValue)
+                progOpts.DurationMs = settings.ProgramDurationMs.Value;
+            if (settings.ProgramFadeMs.HasValue)
+                progOpts.FadeMs = settings.ProgramFadeMs.Value;
+        }
+
+        player.OpenProgram(opts, progOpts);
+
+        var afterProg = player.GetProgramInfo();
+        var pos = player.GetPosition();
+        double? totalSec = pos.HasTotal && pos.Rate > 0 ? (double)pos.TotalFrames / pos.Rate : null;
+        var resolvedPlan = new ResolvedPlaybackPlan(
+            opts,
+            baseLimits,
+            IsUnbounded: afterProg.Unbounded || !pos.HasTotal,
+            EffectiveRepeats: 0,
+            AppliedFadeSeconds: afterProg.FadeMs / 1000.0,
+            EstimatedTotalSeconds: totalSec);
+
+        return new OpenPlaybackResult(formatInfo, info, afterProg, resolvedPlan, afterProg.Selected);
+    }
+
+    public static ulong OpenForAnalysis(
+        VgmPlayerHandle player,
+        TrackPlaybackSettings settings,
+        uint analysisRate)
+    {
+        var formatInfo = player.GetFormatInfo();
+        var info = player.GetInfo();
+
+        if (!formatInfo.Format.IsProgramFormat())
+        {
+            ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
+            var opts = new VgmOpenConfig
+            {
+                Rate = analysisRate,
+                LoopMode = VgmLoopMode.Repeat,
+                Quality = VgmQuality.Linear,
+                Repeats = 0,
+                LimitTicks = 0,
+                FadeSeconds = 0,
+                MasterGain = 1.0,
+            };
+            ExternalBankLoader.OpenWithBanks(player, opts, settings.Banks);
+            return info.Ticks;
+        }
+
+        SupplyProgramResources(player, settings.FilePath);
+        var initialProg = player.GetProgramInfo();
+        uint activeSong = settings.Subsong >= 0 ? (uint)settings.Subsong : initialProg.Initial;
+
+        ulong durationMs = settings.ProgramDurationMs ?? 0;
+        if (durationMs == 0 && player.TryGetSongInfo(activeSong, out var songInfo) && songInfo.DurationMs > 0)
+            durationMs = songInfo.DurationMs;
+        if (durationMs == 0 && initialProg.DurationMs > 0)
+            durationMs = initialProg.DurationMs;
+        if (durationMs == 0)
+            durationMs = DefaultAnalysisDurationMs;
+        if (durationMs > MaxAnalysisDurationMs)
+            durationMs = MaxAnalysisDurationMs;
+
+        var progOpts = new VgmProgramOpenConfig
+        {
+            SongId = activeSong,
+            DurationMs = durationMs,
+            FadeMs = 0,
+        };
+
+        var openOpts = new VgmOpenConfig
+        {
+            Rate = analysisRate,
+            LoopMode = VgmLoopMode.Auto,
+            Quality = VgmQuality.Linear,
+            Repeats = 0,
+            LimitTicks = 0,
+            FadeSeconds = 0,
+            MasterGain = 1.0,
+        };
+
+        ApplyProgramCoreChoicesAndBanks(player, openOpts, settings);
+        player.OpenProgram(openOpts, progOpts);
+
+        return info.Ticks > 0 ? info.Ticks : (ulong)Math.Round(durationMs * 44.1);
+    }
+
+    private static void ApplyProgramCoreChoicesAndBanks(
+        VgmPlayerHandle player,
+        VgmOpenConfig opts,
+        TrackPlaybackSettings settings)
+    {
+        if (settings.CoreChoices is not null && settings.CoreChoices.Count > 0)
+        {
+            var chips = player.GetChips();
+            var catalog = VgmStandardCoreCatalog.GetStandardCores();
+            foreach (var (key, coreId) in settings.CoreChoices)
+            {
+                if (string.IsNullOrWhiteSpace(coreId))
+                    continue;
+                bool hasMatchingChip = key.Instance == VgmConstants.AllInstances
+                    ? chips.Any(c => c.Key.Chip == key.Chip)
+                    : chips.Any(c => c.Key == key);
+                if (!hasMatchingChip)
+                    continue;
+                // Only apply core choices for chips that have registered standard cores (skips S-DSP, PS1 SPU, etc.)
+                if (catalog.Any(c => c.Chip == key.Chip && c.Id == coreId))
+                    player.Choose(key, coreId, fromConfig: true);
+            }
+        }
+
+        try
+        {
+            ExternalBankLoader.ApplyTo(player, opts, settings.Banks);
+        }
+        catch (VgmPlayerException ex) when (ex.Status == VgmStatus.Unsupported)
+        {
+            // Program formats without bank support ignore required_bank query.
+        }
     }
 }
 
@@ -487,4 +747,12 @@ public sealed record VisualizerSnapshot(
     IReadOnlyList<ChipTrackView> Chips,
     IReadOnlyList<VgmDiagnosticInfo> Warnings,
     string? LastErrorMessage,
-    VgmTapPoint ChipTapPoint = VgmTapPoint.After);
+    VgmTapPoint ChipTapPoint = VgmTapPoint.After,
+    VgmPlayerFormat Format = VgmPlayerFormat.Vgm,
+    uint FormatVersion = 0,
+    int ActiveSubsong = -1,
+    uint SubsongFirst = 0,
+    uint SubsongLast = 0,
+    bool HasSubsongCount = false,
+    uint SubsongCount = 1,
+    bool SupportsSubsongs = false);

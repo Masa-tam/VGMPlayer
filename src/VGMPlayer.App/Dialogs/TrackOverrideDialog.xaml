@@ -57,12 +57,18 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="12" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{DynamicResource Str_Ov_TargetLufs}" Margin="0,0,0,4" />
                                 <TextBox x:Name="TargetLufsBox" Padding="6,3" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
+                                <TextBlock Text="{DynamicResource Str_Ov_ProgramDuration}" Margin="0,0,0,4" />
+                                <TextBox x:Name="DurationBox" Padding="6,3" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
                                 <TextBlock Text="{DynamicResource Str_Ov_ParseMode}" Margin="0,0,0,4" />
                                 <ComboBox x:Name="ParseModeCombo">
                                     <ComboBoxItem Content="{DynamicResource Str_Ov_UseDefault}" Tag="" />

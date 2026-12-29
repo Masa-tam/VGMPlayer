@@ -13,7 +13,8 @@ public sealed record LibraryRefreshResult(
 
 public static class LibraryScanner
 {
-    public static readonly string[] SupportedExtensions = [".vgm", ".vgz"];
+    public static readonly string[] SupportedExtensions =
+        [".vgm", ".vgz", ".s98", ".kss", ".hes", ".nsf", ".spc", ".psf", ".minipsf"];
 
     public static List<string> ExpandPaths(IEnumerable<string> inputPaths)
     {
@@ -51,42 +52,152 @@ public static class LibraryScanner
     public static bool IsSupportedExtension(string path)
     {
         string ext = Path.GetExtension(path);
-        return ext.Equals(".vgm", StringComparison.OrdinalIgnoreCase) ||
-               ext.Equals(".vgz", StringComparison.OrdinalIgnoreCase);
+        return SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase);
     }
 
-    public static TrackRecord ScanFile(string filePath, VgmParseMode parseMode = VgmParseMode.Compat)
+    public static TrackRecord ScanFile(
+        string filePath,
+        VgmParseMode parseMode = VgmParseMode.Compat,
+        int subsong = -1,
+        string? titleOverride = null,
+        ulong? durationMsOverride = null,
+        ulong? fadeMsOverride = null)
     {
         string fullPath = Path.GetFullPath(filePath);
         var fi = new FileInfo(fullPath);
         if (!fi.Exists)
-            throw new FileNotFoundException("VGM file not found.", fullPath);
+            throw new FileNotFoundException("Chiptune file not found.", fullPath);
 
         byte[] data = File.ReadAllBytes(fullPath);
         var (limits, _) = VgmPlayerHandle.GetDefaults();
 
         using var player = new VgmPlayerHandle();
         player.Probe(data, parseMode, limits);
+        var formatInfo = player.GetFormatInfo();
         var info = player.GetInfo();
         var chips = player.GetChips();
         var warnings = player.GetWarnings();
+
+        string titleEn = info.TitleEn;
+        string titleJp = info.TitleJp;
+        string gameEn = info.GameEn;
+        string gameJp = info.GameJp;
+        string authorEn = info.AuthorEn;
+        string authorJp = info.AuthorJp;
+        ulong ticks = info.Ticks;
+        uint songCount = 1;
+        uint defaultSong = 0;
+        uint firstSong = 0;
+        uint lastSong = 0;
+        ulong durationMs = 0;
+        ulong fadeMs = 0;
+
+        if (formatInfo.Format.IsProgramFormat())
+        {
+            if (player.TryGetProgramInfo(out var prog))
+            {
+                defaultSong = prog.Initial;
+                firstSong = prog.First;
+                lastSong = prog.Last;
+                songCount = prog.HasCount ? prog.Count : 0u;
+                durationMs = prog.DurationMs;
+                fadeMs = prog.FadeMs;
+            }
+            if (player.TryGetCatalog(out var catalog))
+            {
+                firstSong = catalog.First;
+                lastSong = catalog.Last;
+                defaultSong = catalog.Initial;
+                songCount = catalog.HasCount ? catalog.Count : songCount;
+            }
+
+            uint targetSong = subsong >= 0 ? (uint)subsong : defaultSong;
+            if (player.TryGetSongInfo(targetSong, out var song))
+            {
+                if (song.ValidFields.HasFlag(VgmSongValidFields.Duration) && song.DurationMs > 0)
+                    durationMs = song.DurationMs;
+                if (song.ValidFields.HasFlag(VgmSongValidFields.Fade))
+                    fadeMs = song.FadeMs;
+
+                if (song.ValidFields.HasFlag(VgmSongValidFields.Title) && !string.IsNullOrWhiteSpace(song.Title))
+                {
+                    if (string.IsNullOrWhiteSpace(gameEn) && !string.IsNullOrWhiteSpace(titleEn))
+                        gameEn = titleEn;
+                    if (string.IsNullOrWhiteSpace(gameJp) && !string.IsNullOrWhiteSpace(titleJp))
+                        gameJp = titleJp;
+                    titleEn = song.Title;
+                    titleJp = song.Title;
+                }
+                if (song.ValidFields.HasFlag(VgmSongValidFields.Artist) && !string.IsNullOrWhiteSpace(song.Artist))
+                {
+                    if (string.IsNullOrWhiteSpace(authorEn))
+                        authorEn = song.Artist;
+                    if (string.IsNullOrWhiteSpace(authorJp))
+                        authorJp = song.Artist;
+                }
+            }
+
+            if (durationMsOverride.HasValue && durationMsOverride.Value > 0)
+                durationMs = durationMsOverride.Value;
+            if (fadeMsOverride.HasValue)
+                fadeMs = fadeMsOverride.Value;
+
+            if (!string.IsNullOrWhiteSpace(titleOverride))
+            {
+                if (string.IsNullOrWhiteSpace(gameEn) && !string.IsNullOrWhiteSpace(titleEn))
+                    gameEn = titleEn;
+                if (string.IsNullOrWhiteSpace(gameJp) && !string.IsNullOrWhiteSpace(titleJp))
+                    gameJp = titleJp;
+                titleEn = titleOverride;
+                titleJp = titleOverride;
+            }
+
+            if (durationMs == 0)
+                durationMs = 180_000;
+
+            if (ticks == 0)
+                ticks = (ulong)Math.Round(durationMs * 44.1);
+
+            // libvgmplay 1.2.0-rc.1 does not populate gd3/song metadata from NSF v1 header fields yet.
+            if (formatInfo.Format == VgmPlayerFormat.Nsf && data.Length >= 0x80 &&
+                data[0] == 'N' && data[1] == 'E' && data[2] == 'S' && data[3] == 'M' && data[4] == 0x1A)
+            {
+                if (string.IsNullOrWhiteSpace(titleEn) && string.IsNullOrWhiteSpace(gameEn))
+                    gameEn = ReadNullTerminatedAscii(data.AsSpan(0x0E, 32));
+                if (string.IsNullOrWhiteSpace(authorEn))
+                    authorEn = ReadNullTerminatedAscii(data.AsSpan(0x2E, 32));
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(titleOverride))
+        {
+            titleEn = titleOverride;
+            titleJp = titleOverride;
+        }
 
         return new TrackRecord
         {
             Path = fullPath,
             FileSize = fi.Length,
             MtimeUtc = fi.LastWriteTimeUtc.ToString("O"),
-            VgmVersion = info.Version,
-            Ticks = info.Ticks,
+            Format = formatInfo.Format,
+            Subsong = formatInfo.Format.IsProgramFormat() ? subsong : -1,
+            SongCount = songCount,
+            DefaultSong = defaultSong,
+            FirstSong = firstSong,
+            LastSong = lastSong,
+            DurationMs = durationMs,
+            FadeMs = fadeMs,
+            VgmVersion = formatInfo.FormatVersion,
+            Ticks = ticks,
             LoopTicks = info.LoopTicks,
-            TitleEn = info.TitleEn,
-            TitleJp = info.TitleJp,
-            GameEn = info.GameEn,
-            GameJp = info.GameJp,
+            TitleEn = titleEn,
+            TitleJp = titleJp,
+            GameEn = gameEn,
+            GameJp = gameJp,
             SystemEn = info.SystemEn,
             SystemJp = info.SystemJp,
-            AuthorEn = info.AuthorEn,
-            AuthorJp = info.AuthorJp,
+            AuthorEn = authorEn,
+            AuthorJp = authorJp,
             ReleaseDate = info.ReleaseDate,
             Creator = info.Creator,
             Notes = info.Notes,
@@ -94,6 +205,45 @@ public static class LibraryScanner
             Status = "Ok",
             Chips = chips.Select(c => new TrackChipRecord(c.Key.Chip, c.Variant, c.Key.Instance, c.ClockHz, c.RequiredCaps)).ToList(),
         };
+    }
+
+    public static List<long> ExpandSubsongsIntoDatabase(
+        VgmDatabase db,
+        string filePath,
+        VgmParseMode parseMode,
+        uint startSong,
+        uint endSong,
+        Action<long, bool>? onTrackImported = null)
+    {
+        var ids = new List<long>();
+        if (endSong < startSong)
+            return ids;
+
+        for (uint s = startSong; s <= endSong; s++)
+        {
+            var rec = ScanFile(filePath, parseMode, subsong: (int)s);
+            if (string.IsNullOrWhiteSpace(rec.TitleEn) && string.IsNullOrWhiteSpace(rec.TitleJp))
+            {
+                string fallback = $"{Path.GetFileNameWithoutExtension(filePath)} #{s + 1}";
+                rec.TitleEn = fallback;
+                rec.TitleJp = fallback;
+            }
+            else if (endSong > startSong &&
+                     !string.IsNullOrWhiteSpace(rec.GameEn) &&
+                     string.Equals(rec.TitleEn, rec.GameEn, StringComparison.Ordinal))
+            {
+                rec.TitleEn = $"{rec.TitleEn} #{s + 1}";
+                rec.TitleJp = $"{rec.TitleJp} #{s + 1}";
+            }
+
+            long id = db.UpsertTrack(rec, out bool fileChanged);
+            ids.Add(id);
+            onTrackImported?.Invoke(id, fileChanged);
+
+            if (s == uint.MaxValue)
+                break;
+        }
+        return ids;
     }
 
     public static List<long> ImportIntoDatabase(
@@ -172,7 +322,9 @@ public static class LibraryScanner
                     try
                     {
                         var parseMode = tr.Override?.ParseMode ?? settings.DefaultParseMode;
-                        var scanned = ScanFile(tr.Path, parseMode);
+                        ulong? durOv = tr.Override?.DurationSeconds is { } d && d > 0 ? (ulong)Math.Round(d * 1000.0) : null;
+                        ulong? fadeOv = tr.Override?.FadeSeconds is { } f && f >= 0 ? (ulong)Math.Round(f * 1000.0) : null;
+                        var scanned = ScanFile(tr.Path, parseMode, tr.Subsong, durationMsOverride: durOv, fadeMsOverride: fadeOv);
                         long id = db.UpsertTrack(scanned, out bool fileChanged);
                         touchedIds.Add(id);
                         if (wasBad)
@@ -210,5 +362,12 @@ public static class LibraryScanner
             errorCount,
             touchedIds,
             errors);
+    }
+
+    private static string ReadNullTerminatedAscii(ReadOnlySpan<byte> span)
+    {
+        int nul = span.IndexOf((byte)0);
+        var slice = nul >= 0 ? span[..nul] : span;
+        return System.Text.Encoding.UTF8.GetString(slice).Trim();
     }
 }

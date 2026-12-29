@@ -148,6 +148,7 @@
                                 <MenuItem x:Name="RemoveFromPlaylistMenu" Header="{DynamicResource Str_Main_Ctx_RemoveFromPlaylist}" Click="RemoveFromPlaylist_Click" />
                                 <Separator />
                                 <MenuItem Header="{DynamicResource Str_Main_Ctx_TrackOverride}" Click="OpenTrackOverride_Click" />
+                                <MenuItem x:Name="ExpandSubsongsMenu" Header="{DynamicResource Str_Main_Ctx_ExpandSubsongs}" Click="ExpandSubsongs_Click" />
                                 <MenuItem Header="{DynamicResource Str_Main_Ctx_Reanalyze}" Click="ReanalyzeSelected_Click" />
                                 <MenuItem Header="{DynamicResource Str_Main_Ctx_ExportWav}" Click="ExportWav_Click" />
                                 <Separator />
@@ -159,6 +160,7 @@
                             <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Game}" Binding="{Binding DisplayGame}" Width="1.2*" MinWidth="100" />
                             <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Author}" Binding="{Binding DisplayAuthor}" Width="0.9*" MinWidth="80" />
                             <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Chips}" Binding="{Binding ChipsSummary}" Width="1.4*" MinWidth="110" />
+                            <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Format}" Binding="{Binding FormatShortName}" Width="56" />
                             <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Duration}" Binding="{Binding DurationText}" Width="72" />
                             <DataGridTextColumn Header="LUFS" Binding="{Binding LufsText}" Width="68" />
                             <DataGridTextColumn Header="{DynamicResource Str_Main_Col_Status}" Binding="{Binding StatusBadge}" Width="74" />
@@ -180,6 +182,13 @@
                                     <TextBlock x:Name="NowTitleText" Text="{DynamicResource Str_Main_Stopped}" FontWeight="Bold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="NowSubText" Text="" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                     <TextBlock x:Name="NowGainInfoText" Text="" FontSize="10.5" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" />
+                                    <StackPanel x:Name="SubsongBar" Orientation="Horizontal" Visibility="Collapsed" Margin="0,4,0,0">
+                                        <Button Content="◀" Width="26" Height="20" Padding="0" FontSize="10" Margin="0,0,6,0"
+                                                ToolTip="{DynamicResource Str_Main_SubsongPrevTip}" Click="SubsongPrev_Click" />
+                                        <TextBlock x:Name="SubsongText" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <Button Content="▶" Width="26" Height="20" Padding="0" FontSize="10" Margin="6,0,0,0"
+                                                ToolTip="{DynamicResource Str_Main_SubsongNextTip}" Click="SubsongNext_Click" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                             <controls:MasterVisualizerControl x:Name="MasterVisualizer" />

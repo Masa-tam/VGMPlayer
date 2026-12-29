@@ -31,24 +31,16 @@ public static class WavExporter
             throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
 
         byte[] data = File.ReadAllBytes(settings.FilePath);
-        var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
         var (limits, defaults) = VgmPlayerHandle.GetDefaults();
 
         using var player = new VgmPlayerHandle();
         player.AddStandard();
         player.Probe(data, settings.ParseMode, limits);
-        var info = player.GetInfo();
-
-        if (info.LoopTicks > 0 && settings.LoopMode == LoopModeSetting.Unbounded)
-            throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
 
         var adjustedSettings = settings with { SampleRate = export.SampleRate };
-        var plan = LoopOptionsBuilder.Build(info, headerLoop, adjustedSettings, limits, defaults);
-        if (plan.IsUnbounded)
+        var opened = ChiptuneTrackOpener.OpenForPlayback(player, data, adjustedSettings, limits, defaults);
+        if (opened.Plan.IsUnbounded)
             throw new InvalidOperationException(AppLanguage.T("無期限ループ設定の曲は WAV 出力できません。", "Cannot export a track configured for unbounded looping to WAV."));
-
-        ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
-        ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
 
         if (export.ApplyDsp && export.ApplyChipControls && export.ChipControls is not null)
         {

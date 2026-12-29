@@ -126,6 +126,7 @@ public sealed class TrackOverrideRecord
     public LoopModeSetting? LoopMode { get; set; }
     public ulong? Repeats { get; set; }
     public double? FadeSeconds { get; set; }
+    public double? DurationSeconds { get; set; }
     public double? TargetLufs { get; set; }
     public VgmParseMode? ParseMode { get; set; }
     public Dictionary<string, string>? CoreChoices { get; set; }
@@ -150,6 +151,14 @@ public sealed class TrackRecord
     public required string Path { get; set; }
     public long FileSize { get; set; }
     public string MtimeUtc { get; set; } = string.Empty;
+    public VgmPlayerFormat Format { get; set; } = VgmPlayerFormat.Vgm;
+    public int Subsong { get; set; } = -1;
+    public uint SongCount { get; set; } = 1;
+    public uint DefaultSong { get; set; }
+    public uint FirstSong { get; set; }
+    public uint LastSong { get; set; }
+    public ulong DurationMs { get; set; }
+    public ulong FadeMs { get; set; }
     public uint VgmVersion { get; set; }
     public ulong Ticks { get; set; }
     public ulong LoopTicks { get; set; }
@@ -177,10 +186,39 @@ public sealed class TrackRecord
     public bool HasOpna => Chips.Any(c => c.ChipId == (uint)VgmChipId.Ym2608);
     public bool HasLoop => LoopTicks > 0;
     public bool HasDualChip => Chips.Any(c => c.Instance >= 1);
+    public bool IsProgramFormat => Format.IsProgramFormat();
+    public bool HasMultipleSongs => IsProgramFormat && (LastSong > FirstSong || SongCount > 1);
+    public string FormatShortName => Format.GetShortName();
 
-    public string DisplayTitle => AppLanguage.IsJapanese
-        ? FirstNonEmpty(TitleJp, TitleEn, System.IO.Path.GetFileNameWithoutExtension(Path))
-        : FirstNonEmpty(TitleEn, TitleJp, System.IO.Path.GetFileNameWithoutExtension(Path));
+    public string FormatText
+    {
+        get
+        {
+            string label = new VgmFormatInfo(Format, VgmVersion).FormatLabel;
+            if (Subsong >= 0)
+                return $"{label} #{Subsong + 1}";
+            if (IsProgramFormat && SongCount > 1)
+                return $"{label} ({SongCount} songs)";
+            if (IsProgramFormat && SongCount == 0 && LastSong > FirstSong)
+                return $"{label} ({FirstSong + 1}-{LastSong + 1})";
+            return label;
+        }
+    }
+
+    public string DisplayTitle
+    {
+        get
+        {
+            string fallback = System.IO.Path.GetFileNameWithoutExtension(Path);
+            string baseTitle = AppLanguage.IsJapanese
+                ? FirstNonEmpty(TitleJp, TitleEn, GameJp, GameEn, fallback)
+                : FirstNonEmpty(TitleEn, TitleJp, GameEn, GameJp, fallback);
+            bool hasOwnTitle = !string.IsNullOrWhiteSpace(TitleJp) || !string.IsNullOrWhiteSpace(TitleEn);
+            if (Subsong >= 0 && !hasOwnTitle)
+                return $"{baseTitle} #{Subsong + 1}";
+            return baseTitle;
+        }
+    }
     public string DisplayGame => AppLanguage.IsJapanese
         ? FirstNonEmpty(GameJp, GameEn)
         : FirstNonEmpty(GameEn, GameJp);
@@ -190,7 +228,7 @@ public sealed class TrackRecord
     public string DisplaySystem => AppLanguage.IsJapanese
         ? FirstNonEmpty(SystemJp, SystemEn)
         : FirstNonEmpty(SystemEn, SystemJp);
-    public string VgmVersionText => $"{(VgmVersion >> 8) & 0xFF:X}.{VgmVersion & 0xFF:X2}";
+    public string VgmVersionText => new VgmFormatInfo(Format, VgmVersion).FormatLabel;
 
     public string DurationText
     {

@@ -36,7 +36,7 @@ public sealed class VgmPlayerTests : IDisposable
     {
         var lib = VgmPlayLibrary.Load();
         Assert.NotEqual(IntPtr.Zero, lib.Handle);
-        Assert.Equal(288, sizeof(VgmPlayerApiV1));
+        Assert.Equal(344, sizeof(VgmPlayerApiV1));
         Assert.Equal(88, sizeof(VgmPeakInfoV1));
         Assert.Equal(96, sizeof(VgmVoicePeakV1));
         Assert.Equal(56, sizeof(VgmPlayerPeakApiV1));
@@ -581,7 +581,7 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal("ymfm.opn", opn!.Id);
         Assert.Equal("1.2.0", opn.Version);
         Assert.Equal("ymfm.opna", opna!.Id);
-        Assert.Equal("1.2.0", opna.Version);
+        Assert.Equal("1.2.1", opna.Version);
         Assert.Equal("emu76489", psg!.Id);
         Assert.Equal("1.2.0", psg.Version);
 
@@ -594,7 +594,7 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.NotNull(oki);
         Assert.NotNull(opl4);
         Assert.Equal("tetorica.nes", nes!.Id);
-        Assert.Equal("1.0.1", nes.Version);
+        Assert.Equal("1.1.0", nes.Version);
         Assert.Equal("tetorica.pwm", pwm!.Id);
         Assert.Equal("1.0.0", pwm.Version);
         Assert.Equal("mame.okim6258", oki!.Id);
@@ -685,7 +685,7 @@ public sealed class VgmPlayerTests : IDisposable
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "PRAGMA user_version;";
-            Assert.Equal(3L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(4L, Convert.ToInt64(cmd.ExecuteScalar()));
 
             using var tbl = conn.CreateCommand();
             tbl.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='pcm_pitch_cache';";
@@ -1720,7 +1720,7 @@ public sealed class VgmPlayerTests : IDisposable
             Assert.Equal(VgmPeakState.Disabled, afterDisable.State);
         }
 
-        // NES APU: unsupported for Voice Peak
+        // NES APU: supported for Voice Peak since libvgmplay 1.2.0-rc.1 (tetorica.nes 1.1.0)
         byte[] nesData = BuildTestNesVgm();
         using (var player = new VgmPlayerHandle())
         {
@@ -1730,9 +1730,9 @@ public sealed class VgmPlayerTests : IDisposable
             player.Open(opts);
 
             var track = player.GetTracks()[0];
-            Assert.False(player.TryGetPeakCount(track.Key, out uint count));
-            Assert.Equal(0u, count);
-            Assert.Empty(player.GetPeakInfos(track.Key));
+            Assert.True(player.TryGetPeakCount(track.Key, out uint count));
+            Assert.Equal(5u, count);
+            Assert.Equal(5, player.GetPeakInfos(track.Key).Count);
         }
     }
 
@@ -2107,5 +2107,392 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal("en", defaults.Clone().UiLanguage);
         db.SaveSettings(defaults);
         Assert.Equal("en", db.LoadSettings().UiLanguage);
+    }
+
+    [Fact]
+    public unsafe void LibVgmPlay_Abi16_LoadsAndMatchesStructSizes()
+    {
+        var lib = VgmPlayLibrary.Load();
+        IntPtr exportPtr = System.Runtime.InteropServices.NativeLibrary.GetExport(lib.Handle, "vgm_get_player_api");
+        var getApi = (delegate* unmanaged[Cdecl]<uint, uint, VgmPlayerApiV1*>)exportPtr;
+        VgmPlayerApiV1* api = getApi(VgmConstants.PlayerMajor, VgmConstants.PlayerMinor);
+        Assert.True(api != null);
+        Assert.Equal(VgmConstants.PlayerMajor, api->Major);
+        Assert.Equal(VgmConstants.PlayerMinor, api->Minor);
+        Assert.Equal(344, sizeof(VgmPlayerApiV1));
+        Assert.Equal(88, sizeof(VgmPlayerSongApiV1));
+        Assert.Equal(16, sizeof(VgmPlayerFormatInfo));
+        Assert.Equal(32, sizeof(VgmPlayerProgramOptions));
+        Assert.Equal(72, sizeof(VgmPlayerNsfMix));
+        Assert.Equal(64, sizeof(VgmPlayerProgramInfo));
+        Assert.Equal(16, sizeof(VgmPlayerResource));
+        Assert.Equal(28, sizeof(VgmPlayerCatalog));
+        Assert.Equal(120, sizeof(VgmPlayerSong));
+        Assert.Equal(176, sizeof(VgmPlaylistEntryRaw));
+        Assert.Equal(24, sizeof(VgmPlaylistDiagnosticRaw));
+
+        Assert.Equal("S-DSP", VgmChipNames.GetDisplayName((uint)VgmChipId.S_Dsp, 0));
+        Assert.Equal("PlayStation SPU", VgmChipNames.GetDisplayName((uint)VgmChipId.Ps1Spu, 0));
+    }
+
+    [Fact]
+    public void S98V3_ScanPlayAndWavExport_Works()
+    {
+        string s98Path = Path.Combine(_tempDir, "test_ay.s98");
+        File.WriteAllBytes(s98Path, BuildTestS98V3());
+
+        Assert.True(LibraryScanner.IsSupportedExtension(s98Path));
+        var rec = LibraryScanner.ScanFile(s98Path);
+        Assert.Equal(VgmPlayerFormat.S98, rec.Format);
+        Assert.Equal(3u, rec.VgmVersion);
+        Assert.Equal("S98", rec.FormatShortName);
+        Assert.True(rec.Ticks > 0);
+        Assert.Single(rec.Chips);
+        Assert.Equal((uint)VgmChipId.Ay8910, rec.Chips[0].ChipId);
+
+        byte[] data = File.ReadAllBytes(s98Path);
+        var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+        using var player = new VgmPlayerHandle();
+        player.AddStandard();
+        player.Probe(data, VgmParseMode.Compat, limits);
+        var settings = new TrackPlaybackSettings { FilePath = s98Path, Format = VgmPlayerFormat.S98, SampleRate = 48000 };
+        var opened = ChiptuneTrackOpener.OpenForPlayback(player, data, settings, limits, defaults);
+        Assert.Equal(VgmPlayerFormat.S98, opened.FormatInfo.Format);
+
+        float[] pcm = new float[2048 * 2];
+        float maxAbs = 0f;
+        for (int i = 0; i < 4; i++)
+        {
+            ulong frames = player.Pull(pcm, 2048);
+            if (frames == 0) break;
+            for (int s = 0; s < (int)frames * 2; s++)
+                maxAbs = Math.Max(maxAbs, Math.Abs(pcm[s]));
+        }
+        Assert.True(maxAbs > 0.01f, $"Expected non-silent S98 PCM, got maxAbs={maxAbs}");
+
+        string wavPath = Path.Combine(_tempDir, "test_ay.wav");
+        WavExporter.Export(settings, new WavExportOptions(
+            wavPath, VgmWavFormat.S16, 48000, ApplyDsp: false, ApplyChipControls: false,
+            LoudnessEnabled: false, TargetLufs: -18.0, MeasuredLufs: null, MaxBoostDb: 12.0,
+            Eq: EqConfiguration.Flat, MasterVolume: 1.0f));
+        Assert.True(File.Exists(wavPath));
+        Assert.True(new FileInfo(wavPath).Length > 44);
+    }
+
+    [Fact]
+    public void NsfV1_MultiSong_ScanPlayMixAndLufs_Works()
+    {
+        string nsfPath = Path.Combine(_tempDir, "test_multi.nsf");
+        File.WriteAllBytes(nsfPath, BuildTestNsfV1(totalSongs: 2, expansionMask: 0x01)); // VRC6
+
+        var rec = LibraryScanner.ScanFile(nsfPath);
+        Assert.Equal(VgmPlayerFormat.Nsf, rec.Format);
+        Assert.Equal(1u, rec.VgmVersion);
+        Assert.True(rec.HasMultipleSongs);
+        Assert.Equal(2u, rec.SongCount);
+        Assert.Equal(0u, rec.FirstSong);
+        Assert.Equal(1u, rec.LastSong);
+        Assert.Equal("Test NSF", rec.GameEn);
+        Assert.Equal("Test NSF", rec.DisplayTitle);
+        Assert.Equal("Test Artist", rec.AuthorEn);
+
+        byte[] data = File.ReadAllBytes(nsfPath);
+        var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+        using var player = new VgmPlayerHandle();
+        player.AddStandard();
+        player.Probe(data, VgmParseMode.Compat, limits);
+        Assert.True(player.TryGetNsfMix(out var mix));
+        Assert.Contains("VRC6", mix.GetDeclaredExpansionNames());
+        Assert.True(player.TryGetCatalog(out var catalog));
+        Assert.Equal(2u, catalog.Count);
+
+        var settings = new TrackPlaybackSettings
+        {
+            FilePath = nsfPath,
+            Format = VgmPlayerFormat.Nsf,
+            Subsong = 1,
+            ProgramDurationMs = 500,
+            SampleRate = 48000,
+        };
+        var opened = ChiptuneTrackOpener.OpenForPlayback(player, data, settings, limits, defaults);
+        Assert.Equal(1u, opened.ActiveSongId);
+        Assert.False(player.TrySetObserver(_ => { })); // NSF APU does not emit register observer events
+
+        var tracks = player.GetTracks();
+        Assert.NotEmpty(tracks);
+        Assert.Equal("NES APU", tracks[0].DisplayName);
+
+        float[] pcm = new float[2048 * 2];
+        float maxAbs = 0f;
+        for (int i = 0; i < 6; i++)
+        {
+            ulong frames = player.Pull(pcm, 2048);
+            if (frames == 0) break;
+            for (int s = 0; s < (int)frames * 2; s++)
+                maxAbs = Math.Max(maxAbs, Math.Abs(pcm[s]));
+        }
+        Assert.True(maxAbs > 0.01f, $"Expected non-silent NSF PCM, got maxAbs={maxAbs}");
+
+        var lufs = LoudnessAnalyzer.AnalyzeFile(settings);
+        Assert.True(lufs.MeasuredTicks > 0);
+        Assert.True(double.IsFinite(lufs.IntegratedLufs));
+    }
+
+    [Fact]
+    public void SpcV030_ScanAndOpenProgram_ReportsSdspTrack()
+    {
+        string spcPath = Path.Combine(_tempDir, "test_spc.spc");
+        File.WriteAllBytes(spcPath, BuildTestSpcV030());
+
+        var rec = LibraryScanner.ScanFile(spcPath);
+        Assert.Equal(VgmPlayerFormat.Spc, rec.Format);
+        Assert.Equal(30u, rec.VgmVersion);
+        Assert.Equal("SPC", rec.FormatShortName);
+        Assert.Equal("Test SPC", rec.TitleEn);
+        Assert.Single(rec.Chips);
+        Assert.Equal((uint)VgmChipId.S_Dsp, rec.Chips[0].ChipId);
+
+        byte[] data = File.ReadAllBytes(spcPath);
+        var (limits, defaults) = VgmPlayerHandle.GetDefaults();
+        using var player = new VgmPlayerHandle();
+        player.AddStandard();
+        player.Probe(data, VgmParseMode.Compat, limits);
+        var settings = new TrackPlaybackSettings
+        {
+            FilePath = spcPath,
+            Format = VgmPlayerFormat.Spc,
+            ProgramDurationMs = 500,
+            SampleRate = 48000,
+        };
+        var opened = ChiptuneTrackOpener.OpenForPlayback(player, data, settings, limits, defaults);
+        Assert.Equal(VgmPlayerFormat.Spc, opened.FormatInfo.Format);
+        var tracks = player.GetTracks();
+        Assert.Single(tracks);
+        Assert.Equal("S-DSP", tracks[0].DisplayName);
+
+        float[] pcm = new float[512 * 2];
+        ulong got = player.Pull(pcm, 512);
+        Assert.True(got > 0);
+    }
+
+    [Fact]
+    public void ExtendedM3u8_ParseAndImport_ExtractsSubsongsAndDurations()
+    {
+        string plPath = Path.Combine(_tempDir, "songs.m3u8");
+        File.WriteAllText(plPath, "# comment\nstage.nsf::NSF,2,Boss Theme,0:45,,5\nalt.kss::KSS,$03,Track 4,1:00\n", System.Text.Encoding.UTF8);
+
+        var entries = M3uPlaylistCodec.Import(plPath);
+        Assert.Equal(2, entries.Count);
+
+        Assert.Equal(1, entries[0].Subsong); // decimal 2 in NSF -> 0-based driver ID 1
+        Assert.Equal("Boss Theme", entries[0].Title);
+        Assert.Equal(45000UL, entries[0].DurationMs);
+        Assert.Equal(5000UL, entries[0].FadeMs);
+        Assert.Equal("NSF", entries[0].FormatHint);
+
+        Assert.Equal(3, entries[1].Subsong); // hex $03 -> driver ID 3
+        Assert.Equal("Track 4", entries[1].Title);
+        Assert.Equal(60000UL, entries[1].DurationMs);
+        Assert.Equal("KSS", entries[1].FormatHint);
+    }
+
+    [Fact]
+    public void Database_MigratesV3ToV4_AndSupportsMultipleSubsongsPerPath()
+    {
+        string dbPath = Path.Combine(_tempDir, "migrate_v3_v4.db");
+        string vgmPath = Path.Combine(_tempDir, "legacy.vgm");
+        string nsfPath = Path.Combine(_tempDir, "multi.nsf");
+        File.WriteAllBytes(vgmPath, [0]);
+        File.WriteAllBytes(nsfPath, [0]);
+
+        // Create a real v3 SQLite schema with existing track, chip, analysis, override, and playlist item
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    path TEXT NOT NULL UNIQUE,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    mtime_utc TEXT NOT NULL DEFAULT '',
+                    vgm_version INTEGER NOT NULL DEFAULT 0,
+                    ticks INTEGER NOT NULL DEFAULT 0,
+                    loop_ticks INTEGER NOT NULL DEFAULT 0,
+                    title_en TEXT NOT NULL DEFAULT '',
+                    title_jp TEXT NOT NULL DEFAULT '',
+                    game_en TEXT NOT NULL DEFAULT '',
+                    game_jp TEXT NOT NULL DEFAULT '',
+                    system_en TEXT NOT NULL DEFAULT '',
+                    system_jp TEXT NOT NULL DEFAULT '',
+                    author_en TEXT NOT NULL DEFAULT '',
+                    author_jp TEXT NOT NULL DEFAULT '',
+                    release_date TEXT NOT NULL DEFAULT '',
+                    creator TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    warning_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'Ok',
+                    added_at TEXT NOT NULL
+                );
+                CREATE TABLE track_chips (
+                    track_id INTEGER NOT NULL,
+                    chip_id INTEGER NOT NULL,
+                    variant INTEGER NOT NULL,
+                    instance INTEGER NOT NULL,
+                    clock_hz INTEGER NOT NULL,
+                    required_caps INTEGER NOT NULL,
+                    PRIMARY KEY (track_id, chip_id, variant, instance),
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                CREATE TABLE track_analysis (
+                    track_id INTEGER PRIMARY KEY,
+                    config_hash TEXT NOT NULL,
+                    integrated_lufs REAL NOT NULL,
+                    true_peak_db REAL NOT NULL,
+                    sample_peak_db REAL NOT NULL,
+                    measured_ticks INTEGER NOT NULL,
+                    analyzed_at TEXT NOT NULL,
+                    cores_json TEXT NOT NULL DEFAULT '',
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                CREATE TABLE track_overrides (
+                    track_id INTEGER PRIMARY KEY,
+                    json_data TEXT NOT NULL,
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                CREATE TABLE playlists (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE playlist_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    playlist_id INTEGER NOT NULL,
+                    track_id INTEGER NOT NULL,
+                    position INTEGER NOT NULL,
+                    FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
+                    FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+                );
+                INSERT INTO tracks (id, path, file_size, vgm_version, ticks, title_en, added_at)
+                VALUES (1, '{vgmPath.Replace("'", "''")}', 123, 369, 44100, 'Legacy VGM', '2026-01-01T00:00:00Z');
+                INSERT INTO track_chips VALUES (1, 0, 0, 0, 3579545, 0);
+                INSERT INTO track_analysis VALUES (1, 'oldhash', -18.5, -1.2, -1.3, 44100, '2026-01-01T00:00:00Z', '');
+                INSERT INTO playlists VALUES (1, 'Favs', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                INSERT INTO playlist_items VALUES (1, 1, 1, 0);
+                PRAGMA user_version = 3;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        // Open via VgmDatabase -> triggers v3 -> v4 migration
+        using var db = new VgmDatabase(dbPath);
+        var migrated = db.GetTrackById(1);
+        Assert.NotNull(migrated);
+        Assert.Equal("Legacy VGM", migrated!.TitleEn);
+        Assert.Equal(VgmPlayerFormat.Vgm, migrated.Format);
+        Assert.Equal(-1, migrated.Subsong);
+        Assert.Single(migrated.Chips);
+        Assert.NotNull(migrated.Analysis);
+        Assert.Equal(-18.5, migrated.Analysis!.IntegratedLufs, 3);
+        Assert.Single(db.SearchTracks(new TrackSearchQuery { PlaylistId = 1 }));
+
+        // Verify multiple subsongs share the same path with distinct IDs and analyses
+        long id0 = db.UpsertTrack(new TrackRecord { Path = nsfPath, Format = VgmPlayerFormat.Nsf, Subsong = 0, TitleEn = "Song 1" });
+        long id1 = db.UpsertTrack(new TrackRecord { Path = nsfPath, Format = VgmPlayerFormat.Nsf, Subsong = 1, TitleEn = "Song 2" });
+        Assert.NotEqual(id0, id1);
+
+        db.SaveAnalysis(new TrackAnalysisRecord(id0, "h0", -16.0, -1.0, -1.0, 44100, "2026-12-29T00:00:00Z"));
+        db.SaveAnalysis(new TrackAnalysisRecord(id1, "h1", -20.0, -1.0, -1.0, 44100, "2026-12-29T00:00:00Z"));
+
+        Assert.Equal(-16.0, db.GetTrackByPath(nsfPath, subsong: 0)!.Analysis!.IntegratedLufs, 3);
+        Assert.Equal(-20.0, db.GetTrackByPath(nsfPath, subsong: 1)!.Analysis!.IntegratedLufs, 3);
+
+        using var checkConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}");
+        checkConn.Open();
+        using var fkCheck = checkConn.CreateCommand();
+        fkCheck.CommandText = "PRAGMA foreign_key_check;";
+        Assert.Null(fkCheck.ExecuteScalar());
+    }
+
+    private static byte[] BuildTestS98V3()
+    {
+        var buf = new byte[0x46];
+        buf[0] = (byte)'S'; buf[1] = (byte)'9'; buf[2] = (byte)'8'; buf[3] = (byte)'3';
+        BitConverter.TryWriteBytes(buf.AsSpan(0x04), 10u);        // timer_info
+        BitConverter.TryWriteBytes(buf.AsSpan(0x08), 1000u);      // timer_info2
+        BitConverter.TryWriteBytes(buf.AsSpan(0x0C), 0u);         // compressing
+        BitConverter.TryWriteBytes(buf.AsSpan(0x10), 0u);         // offset_title
+        BitConverter.TryWriteBytes(buf.AsSpan(0x14), 0x30u);      // offset_data
+        BitConverter.TryWriteBytes(buf.AsSpan(0x18), 0u);         // offset_loop
+        BitConverter.TryWriteBytes(buf.AsSpan(0x1C), 1u);         // device_count = 1
+        // Device 0: AY-3-8910 (15), 1789773 Hz
+        BitConverter.TryWriteBytes(buf.AsSpan(0x20), 15u);
+        BitConverter.TryWriteBytes(buf.AsSpan(0x24), 1789773u);
+        // Commands at 0x30: Tone A period 0x0FE, enable tone A, volume 15, wait 16 ticks, end
+        int p = 0x30;
+        buf[p++] = 0x00; buf[p++] = 0x00; buf[p++] = 0xFE;
+        buf[p++] = 0x00; buf[p++] = 0x01; buf[p++] = 0x00;
+        buf[p++] = 0x00; buf[p++] = 0x07; buf[p++] = 0x3E;
+        buf[p++] = 0x00; buf[p++] = 0x08; buf[p++] = 0x0F;
+        buf[p++] = 0xFE; buf[p++] = 0x0E; // wait 16 ticks (160ms)
+        buf[p++] = 0xFD;
+        return buf;
+    }
+
+    private static byte[] BuildTestNsfV1(byte totalSongs, byte expansionMask)
+    {
+        var buf = new byte[0x80 + 0x40];
+        "NESM\x1A"u8.CopyTo(buf.AsSpan(0));
+        buf[0x05] = 1;                 // version
+        buf[0x06] = totalSongs;
+        buf[0x07] = 1;                 // starting song (1-based)
+        BitConverter.TryWriteBytes(buf.AsSpan(0x08), (ushort)0x8000); // load
+        BitConverter.TryWriteBytes(buf.AsSpan(0x0A), (ushort)0x8000); // init
+        BitConverter.TryWriteBytes(buf.AsSpan(0x0C), (ushort)0x8020); // play
+        System.Text.Encoding.ASCII.GetBytes("Test NSF").CopyTo(buf, 0x0E);
+        System.Text.Encoding.ASCII.GetBytes("Test Artist").CopyTo(buf, 0x2E);
+        System.Text.Encoding.ASCII.GetBytes("2026").CopyTo(buf, 0x4E);
+        BitConverter.TryWriteBytes(buf.AsSpan(0x6E), (ushort)16666);  // NTSC speed
+        BitConverter.TryWriteBytes(buf.AsSpan(0x78), (ushort)20000);  // PAL speed
+        buf[0x7A] = 0;                 // NTSC
+        buf[0x7B] = expansionMask;
+
+        // $8000 INIT: enable Pulse 1 and emit steady A3/A4 tone
+        byte[] init =
+        [
+            0xA9, 0x01, 0x8D, 0x15, 0x40, // LDA #$01; STA $4015
+            0xA9, 0x9F, 0x8D, 0x00, 0x40, // LDA #$9F; STA $4000
+            0xA9, 0xFD, 0x8D, 0x02, 0x40, // LDA #$FD; STA $4002
+            0xA9, 0x00, 0x8D, 0x03, 0x40, // LDA #$00; STA $4003
+            0x60,                         // RTS
+        ];
+        init.CopyTo(buf, 0x80);
+        // $8020 PLAY: RTS
+        buf[0xA0] = 0x60;
+        return buf;
+    }
+
+    private static byte[] BuildTestSpcV030()
+    {
+        var buf = new byte[0x10200];
+        System.Text.Encoding.ASCII.GetBytes("SNES-SPC700 Sound File Data v0.30").CopyTo(buf, 0x00);
+        buf[0x21] = 0x1A; buf[0x22] = 0x1A;
+        buf[0x23] = 0x1A; // ID666 present
+        buf[0x24] = 30;   // v0.30
+        BitConverter.TryWriteBytes(buf.AsSpan(0x25), (ushort)0x0200); // PC
+        buf[0x2A] = 0xEF; // SP
+        System.Text.Encoding.ASCII.GetBytes("Test SPC").CopyTo(buf, 0x2E);
+        System.Text.Encoding.ASCII.GetBytes("Test Game").CopyTo(buf, 0x4E);
+        System.Text.Encoding.ASCII.GetBytes("005").CopyTo(buf, 0xA9);  // 5s
+        System.Text.Encoding.ASCII.GetBytes("1000").CopyTo(buf, 0xAC); // 1s fade
+        // RAM at 0x100: BRA -2 loop at PC 0x0200
+        buf[0x100 + 0x0200] = 0x2F;
+        buf[0x100 + 0x0201] = 0xFE;
+        // DSP regs at 0x10100: FLG = 0x20 (echo disabled)
+        buf[0x10100 + 0x6C] = 0x20;
+        return buf;
     }
 }

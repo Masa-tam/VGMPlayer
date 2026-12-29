@@ -122,6 +122,245 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         }
     }
 
+    public VgmFormatInfo GetFormatInfo()
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerFormatInfo { StructSize = (uint)sizeof(VgmPlayerFormatInfo) };
+        Check((VgmStatus)_lib.Api->FormatInfo(_handle, &raw), "format_info");
+        return new VgmFormatInfo((VgmPlayerFormat)raw.Format, raw.FormatVersion);
+    }
+
+    public bool TryGetProgramInfo(out VgmProgramInfo info)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerProgramInfo { StructSize = (uint)sizeof(VgmPlayerProgramInfo) };
+        var status = (VgmStatus)_lib.Api->ProgramInfo(_handle, &raw);
+        if (status != VgmStatus.Ok)
+        {
+            info = default!;
+            return false;
+        }
+
+        info = new VgmProgramInfo(
+            raw.First,
+            raw.Last,
+            raw.Initial,
+            raw.Selected,
+            raw.HasCount != 0,
+            raw.Count,
+            raw.Resources,
+            raw.Missing,
+            (VgmTimeSource)raw.DurationSource,
+            (VgmTimeSource)raw.FadeSource,
+            raw.Unbounded != 0,
+            raw.DurationMs,
+            raw.FadeMs);
+        return true;
+    }
+
+    public VgmProgramInfo GetProgramInfo()
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerProgramInfo { StructSize = (uint)sizeof(VgmPlayerProgramInfo) };
+        Check((VgmStatus)_lib.Api->ProgramInfo(_handle, &raw), "program_info");
+        return new VgmProgramInfo(
+            raw.First,
+            raw.Last,
+            raw.Initial,
+            raw.Selected,
+            raw.HasCount != 0,
+            raw.Count,
+            raw.Resources,
+            raw.Missing,
+            (VgmTimeSource)raw.DurationSource,
+            (VgmTimeSource)raw.FadeSource,
+            raw.Unbounded != 0,
+            raw.DurationMs,
+            raw.FadeMs);
+    }
+
+    public IReadOnlyList<VgmResourceInfo> GetResources()
+    {
+        ThrowIfDisposed();
+        if (!TryGetProgramInfo(out var prog) || prog.Resources == 0)
+            return [];
+
+        var list = new List<VgmResourceInfo>((int)Math.Min(prog.Resources, 256));
+        for (uint i = 0; i < prog.Resources; i++)
+        {
+            var raw = new VgmPlayerResource { StructSize = (uint)sizeof(VgmPlayerResource) };
+            Check((VgmStatus)_lib.Api->ResourceName(_handle, i, &raw), "resource_name");
+            list.Add(new VgmResourceInfo(Marshal.PtrToStringUTF8(raw.Name) ?? string.Empty, raw.Supplied != 0));
+        }
+        return list;
+    }
+
+    public void AddResource(string name, ReadOnlySpan<byte> data)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrEmpty(name))
+            throw new ArgumentException("Resource name cannot be empty.", nameof(name));
+
+        byte[] nameUtf8 = Encoding.UTF8.GetBytes(name);
+        fixed (byte* pName = nameUtf8)
+        fixed (byte* pData = data)
+        {
+            var rawName = new VgmPlayerBytes { Data = pName, Size = (ulong)nameUtf8.Length };
+            var rawData = new VgmPlayerBytes { Data = pData, Size = (ulong)data.Length };
+            Check((VgmStatus)_lib.Api->AddResource(_handle, rawName, rawData), "add_resource");
+        }
+    }
+
+    public void OpenProgram(VgmOpenConfig? config, VgmProgramOpenConfig? programConfig)
+    {
+        ThrowIfDisposed();
+        VgmPlayerProgramOptions rawProg = BuildProgramOptions(programConfig);
+        VgmPlayerProgramOptions* pProg = programConfig is null ? null : &rawProg;
+
+        if (config is null)
+        {
+            Check((VgmStatus)_lib.Api->OpenProgram(_handle, null, pProg), "open_program");
+            return;
+        }
+
+        fixed (byte* pOpllMelody = config.OpllMelody)
+        fixed (byte* pVrc7Melody = config.Vrc7Melody)
+        fixed (byte* pOpnaRhythm = config.OpnaRhythm)
+        fixed (byte* pOpllRhythm = config.OpllRhythm)
+        fixed (byte* pOpllBank = config.OpllBank)
+        {
+            var raw = new VgmPlayerOptions
+            {
+                StructSize = (uint)sizeof(VgmPlayerOptions),
+                Rate = config.Rate,
+                LoopMode = (uint)config.LoopMode,
+                Quality = (uint)config.Quality,
+                Repeats = config.Repeats,
+                LimitTicks = config.LimitTicks,
+                FadeSeconds = 0.0, // open_program uses VgmPlayerProgramOptions.FadeMs exclusively
+                MasterGain = config.MasterGain,
+                OpllMelody = MakeBytes(pOpllMelody, config.OpllMelody),
+                Vrc7Melody = MakeBytes(pVrc7Melody, config.Vrc7Melody),
+                OpnaRhythm = MakeBytes(pOpnaRhythm, config.OpnaRhythm),
+                OpllRhythm = MakeBytes(pOpllRhythm, config.OpllRhythm),
+                OpllBank = MakeBytes(pOpllBank, config.OpllBank),
+                MelodyMode = config.MelodyMode,
+                CheckCrc = config.CheckCrc ? 1u : 0u,
+                OpnaCrc32 = config.OpnaCrc32,
+            };
+            Check((VgmStatus)_lib.Api->OpenProgram(_handle, &raw, pProg), "open_program");
+        }
+    }
+
+    public bool TryGetNsfMix(out VgmNsfMixInfo mix)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerNsfMix { StructSize = (uint)sizeof(VgmPlayerNsfMix) };
+        if ((VgmStatus)_lib.Api->NsfMix(_handle, &raw) != VgmStatus.Ok)
+        {
+            mix = default!;
+            return false;
+        }
+        var gains = new double[6];
+        for (int i = 0; i < 6; i++)
+            gains[i] = raw.ExpansionGain[i];
+        mix = new VgmNsfMixInfo(raw.DeclaredMask, raw.SynchronousMask, raw.ApuGain, gains);
+        return true;
+    }
+
+    public bool TryGetCatalog(out VgmCatalogInfo catalog)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerCatalog { StructSize = (uint)sizeof(VgmPlayerCatalog) };
+        if ((VgmStatus)_lib.SongApi->Catalog(_handle, &raw) != VgmStatus.Ok)
+        {
+            catalog = default!;
+            return false;
+        }
+        catalog = new VgmCatalogInfo(raw.First, raw.Last, raw.Initial, raw.HasCount != 0, raw.Count, raw.ListCount);
+        return true;
+    }
+
+    public bool TryGetSongAt(uint index, out VgmSongInfo song)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerSong { StructSize = (uint)sizeof(VgmPlayerSong) };
+        if ((VgmStatus)_lib.SongApi->SongAt(_handle, index, &raw) != VgmStatus.Ok)
+        {
+            song = default!;
+            return false;
+        }
+        song = ConvertSong(raw);
+        return true;
+    }
+
+    public bool TryGetSongInfo(uint songId, out VgmSongInfo song)
+    {
+        ThrowIfDisposed();
+        var raw = new VgmPlayerSong { StructSize = (uint)sizeof(VgmPlayerSong) };
+        if ((VgmStatus)_lib.SongApi->SongInfo(_handle, songId, &raw) != VgmStatus.Ok)
+        {
+            song = default!;
+            return false;
+        }
+        song = ConvertSong(raw);
+        return true;
+    }
+
+    public static IReadOnlyList<VgmPlaylistEntryInfo> ParseNativePlaylist(
+        ReadOnlySpan<byte> bytes,
+        VgmPlaylistEncoding encoding,
+        VgmPlayLibrary? library = null)
+    {
+        var lib = library ?? VgmPlayLibrary.Load();
+        IntPtr playlist = IntPtr.Zero;
+        var diag = new VgmPlaylistDiagnosticRaw { StructSize = (uint)sizeof(VgmPlaylistDiagnosticRaw) };
+        fixed (byte* pBytes = bytes)
+        {
+            var rawBytes = new VgmPlayerBytes { Data = pBytes, Size = (ulong)bytes.Length };
+            var status = (VgmStatus)lib.SongApi->ParsePlaylist(rawBytes, (uint)encoding, &playlist, &diag);
+            if (status != VgmStatus.Ok || playlist == IntPtr.Zero)
+            {
+                string msg = diag.Message != IntPtr.Zero ? (Marshal.PtrToStringUTF8(diag.Message) ?? string.Empty) : string.Empty;
+                string loc = diag.Line > 0 ? $" (line {diag.Line})" : string.Empty;
+                throw new InvalidDataException($"Playlist parse failed ({status}){loc}: {msg}");
+            }
+        }
+
+        try
+        {
+            uint count = 0;
+            var countStatus = (VgmStatus)lib.SongApi->PlaylistCount(playlist, &count);
+            if (countStatus != VgmStatus.Ok)
+                throw new InvalidOperationException($"playlist_count failed ({countStatus}).");
+
+            var list = new List<VgmPlaylistEntryInfo>((int)Math.Min(count, 65536));
+            for (uint i = 0; i < count; i++)
+            {
+                var rawEntry = new VgmPlaylistEntryRaw
+                {
+                    StructSize = (uint)sizeof(VgmPlaylistEntryRaw),
+                    Song = new VgmPlayerSong { StructSize = (uint)sizeof(VgmPlayerSong) },
+                };
+                var entryStatus = (VgmStatus)lib.SongApi->PlaylistEntry(playlist, i, &rawEntry);
+                if (entryStatus != VgmStatus.Ok)
+                    throw new InvalidOperationException($"playlist_entry({i}) failed ({entryStatus}).");
+
+                list.Add(new VgmPlaylistEntryInfo(
+                    rawEntry.HasSong != 0,
+                    BytesToString(rawEntry.File),
+                    BytesToString(rawEntry.Format),
+                    BytesToString(rawEntry.Number),
+                    ConvertSong(rawEntry.Song)));
+            }
+            return list;
+        }
+        finally
+        {
+            lib.SongApi->DestroyPlaylist(playlist);
+        }
+    }
+
     public VgmInfo GetInfo()
     {
         ThrowIfDisposed();
@@ -736,6 +975,41 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         return (VgmStatus)_lib.PeakApi->Clear(_handle, rawKey) == VgmStatus.Ok;
     }
 
+    public bool TrySetObserver(Action<VgmObservedEvent>? callback)
+    {
+        ThrowIfDisposed();
+        if (callback is null)
+        {
+            var st = (VgmStatus)_lib.Api->Observe(_handle, null, IntPtr.Zero);
+            if (_observerHandle.IsAllocated)
+                _observerHandle.Free();
+            return st == VgmStatus.Ok;
+        }
+
+        var newHandle = GCHandle.Alloc(callback);
+        try
+        {
+            var status = (VgmStatus)_lib.Api->Observe(_handle, &ObserverCallback, GCHandle.ToIntPtr(newHandle));
+            if (status == VgmStatus.Unsupported)
+            {
+                newHandle.Free();
+                return false;
+            }
+            Check(status, "observe");
+            var oldHandle = _observerHandle;
+            _observerHandle = newHandle;
+            if (oldHandle.IsAllocated)
+                oldHandle.Free();
+            return true;
+        }
+        catch
+        {
+            if (newHandle.IsAllocated)
+                newHandle.Free();
+            throw;
+        }
+    }
+
     public void SetObserver(Action<VgmObservedEvent>? callback)
     {
         ThrowIfDisposed();
@@ -832,6 +1106,56 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
 
     private static VgmPlayerBytes MakeBytes(byte* ptr, byte[]? arr)
         => arr is null || arr.Length == 0 ? default : new VgmPlayerBytes { Data = ptr, Size = (ulong)arr.Length };
+
+    private static VgmPlayerProgramOptions BuildProgramOptions(VgmProgramOpenConfig? programConfig)
+    {
+        var raw = new VgmPlayerProgramOptions { StructSize = (uint)sizeof(VgmPlayerProgramOptions) };
+        if (programConfig is null)
+            return raw;
+
+        uint fields = 0;
+        if (programConfig.SongId.HasValue)
+        {
+            fields |= (uint)VgmProgramOptionFields.Song;
+            raw.Song = programConfig.SongId.Value;
+        }
+        if (programConfig.DurationMs.HasValue)
+        {
+            fields |= (uint)VgmProgramOptionFields.Duration;
+            raw.DurationMs = programConfig.DurationMs.Value;
+        }
+        if (programConfig.FadeMs.HasValue)
+        {
+            fields |= (uint)VgmProgramOptionFields.Fade;
+            raw.FadeMs = programConfig.FadeMs.Value;
+        }
+        raw.Fields = fields;
+        return raw;
+    }
+
+    private static string BytesToString(VgmPlayerBytes b)
+    {
+        if (b.Data == null || b.Size == 0)
+            return string.Empty;
+        int len = (int)Math.Min(b.Size, int.MaxValue);
+        return Encoding.UTF8.GetString(new ReadOnlySpan<byte>(b.Data, len));
+    }
+
+    private static VgmSongInfo ConvertSong(VgmPlayerSong raw) => new(
+        raw.SongId,
+        (VgmSongValidFields)raw.ValidFields,
+        BytesToString(raw.Title),
+        BytesToString(raw.Artist),
+        raw.DurationMs,
+        raw.FadeMs,
+        raw.IntroMs,
+        raw.LoopMs,
+        raw.RepeatCount,
+        raw.RawType,
+        (VgmTimeSource)raw.TitleSource,
+        (VgmTimeSource)raw.ArtistSource,
+        (VgmTimeSource)raw.DurationSource,
+        (VgmTimeSource)raw.FadeSource);
 
     private static VgmCoreInfo ConvertCore(VgmPlayerCore raw) => new(
         raw.Chip,

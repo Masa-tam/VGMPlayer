@@ -31,7 +31,11 @@ public sealed class PlaybackEngine : IDisposable
     private VgmPlayerHandle? _player;
     private AudioDspPipeline _dsp = new(48000);
     private TrackPlaybackSettings? _currentSettings;
+    private VgmFormatInfo? _currentFormatInfo;
     private VgmInfo? _currentInfo;
+    private VgmProgramInfo? _currentProgramInfo;
+    private string _currentSongTitle = string.Empty;
+    private string _currentSongArtist = string.Empty;
     private ResolvedPlaybackPlan? _currentPlan;
     private List<ChipTrackState> _tracks = [];
     private readonly HashSet<VgmChipKey> _desiredPeakChips = [];
@@ -316,12 +320,13 @@ public sealed class PlaybackEngine : IDisposable
         });
     }
 
-    public void UpdateCurrentTrackLoudness(string filePath, double targetLufs, double? measuredLufs)
+    public void UpdateCurrentTrackLoudness(string filePath, double targetLufs, double? measuredLufs, int subsong = -1)
     {
         Enqueue(() =>
         {
             if (_currentSettings is null ||
-                !string.Equals(_currentSettings.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(_currentSettings.FilePath, filePath, StringComparison.OrdinalIgnoreCase) ||
+                _currentSettings.Subsong != subsong)
                 return;
 
             _currentSettings = _currentSettings with
@@ -648,7 +653,6 @@ public sealed class PlaybackEngine : IDisposable
         _endNotified = false;
 
         byte[] data = File.ReadAllBytes(settings.FilePath);
-        var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
         var (limits, defaults) = VgmPlayerHandle.GetDefaults();
 
         var effectiveSettings = settings with { SampleRate = _sampleRate };
@@ -657,11 +661,19 @@ public sealed class PlaybackEngine : IDisposable
         {
             player.AddStandard();
             player.Probe(data, effectiveSettings.ParseMode, limits);
-            var info = player.GetInfo();
-            var plan = LoopOptionsBuilder.Build(info, headerLoop, effectiveSettings, limits, defaults);
+            var opened = ChiptuneTrackOpener.OpenForPlayback(player, data, effectiveSettings, limits, defaults);
+            var formatInfo = opened.FormatInfo;
+            var info = opened.Info;
+            var progInfo = opened.ProgramInfo;
+            var plan = opened.Plan;
 
-            ExternalBankLoader.ApplyCoreChoices(player, effectiveSettings.CoreChoices);
-            ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, effectiveSettings.Banks);
+            string songTitle = string.Empty;
+            string songArtist = string.Empty;
+            if (opened.ActiveSongId.HasValue && player.TryGetSongInfo(opened.ActiveSongId.Value, out var songInfo))
+            {
+                songTitle = songInfo.Title;
+                songArtist = songInfo.Artist;
+            }
 
             var trackInfos = player.GetTracks();
             _tracks = trackInfos.Select(t =>
@@ -720,8 +732,8 @@ public sealed class PlaybackEngine : IDisposable
                 return new ChipTrackState
                 {
                     Key = t.Key,
-                    DisplayName = t.Core.DisplayName,
-                    CoreId = t.Core.Id,
+                    DisplayName = t.DisplayName,
+                    CoreId = string.IsNullOrWhiteSpace(t.Core.Id) ? "(built-in)" : t.Core.Id,
                     CoreVersion = t.Core.Version,
                     ClockHz = t.ClockHz,
                     Channels = t.Channels,
@@ -742,12 +754,16 @@ public sealed class PlaybackEngine : IDisposable
                 };
             }).ToList();
 
-            player.SetObserver(OnObservedEvent);
+            player.TrySetObserver(OnObservedEvent);
 
             _warnings = player.GetWarnings();
             _player = player;
             _currentSettings = effectiveSettings;
+            _currentFormatInfo = formatInfo;
             _currentInfo = info;
+            _currentProgramInfo = progInfo;
+            _currentSongTitle = songTitle;
+            _currentSongArtist = songArtist;
             _currentPlan = plan;
 
             _dsp.SetSampleRate(_sampleRate);
@@ -832,12 +848,16 @@ public sealed class PlaybackEngine : IDisposable
             _audioActive = false;
         }
 
-        try { _player?.SetObserver(null); } catch { }
+        try { _player?.TrySetObserver(null); } catch { }
         _player?.Dispose();
         _player = null;
         _tracks.Clear();
         _warnings = [];
+        _currentFormatInfo = null;
         _currentInfo = null;
+        _currentProgramInfo = null;
+        _currentSongTitle = string.Empty;
+        _currentSongArtist = string.Empty;
         _currentPlan = null;
         _startFrame = 0;
         _generatedFrame = 0;
@@ -1334,19 +1354,24 @@ public sealed class PlaybackEngine : IDisposable
 
         string title = _currentInfo is not null
             ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
-                : FirstNonEmpty(_currentInfo.TitleEn, _currentInfo.TitleJp, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? "")))
+                ? FirstNonEmpty(_currentSongTitle, _currentInfo.TitleJp, _currentInfo.TitleEn, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? ""))
+                : FirstNonEmpty(_currentSongTitle, _currentInfo.TitleEn, _currentInfo.TitleJp, Path.GetFileNameWithoutExtension(_currentSettings?.FilePath ?? "")))
             : string.Empty;
         string game = _currentInfo is not null
             ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn)
-                : FirstNonEmpty(_currentInfo.GameEn, _currentInfo.GameJp))
+                ? FirstNonEmpty(_currentInfo.GameJp, _currentInfo.GameEn, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleJp, _currentInfo.TitleEn) : string.Empty)
+                : FirstNonEmpty(_currentInfo.GameEn, _currentInfo.GameJp, !string.IsNullOrWhiteSpace(_currentSongTitle) ? FirstNonEmpty(_currentInfo.TitleEn, _currentInfo.TitleJp) : string.Empty))
             : string.Empty;
         string author = _currentInfo is not null
             ? (AppLanguage.IsJapanese
-                ? FirstNonEmpty(_currentInfo.AuthorJp, _currentInfo.AuthorEn)
-                : FirstNonEmpty(_currentInfo.AuthorEn, _currentInfo.AuthorJp))
+                ? FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorJp, _currentInfo.AuthorEn)
+                : FirstNonEmpty(_currentSongArtist, _currentInfo.AuthorEn, _currentInfo.AuthorJp))
             : string.Empty;
+
+        var format = _currentFormatInfo?.Format ?? VgmPlayerFormat.Vgm;
+        uint formatVersion = _currentFormatInfo?.FormatVersion ?? 0;
+        bool supportsSubsongs = _currentProgramInfo is not null && _currentProgramInfo.Last > _currentProgramInfo.First;
+        int activeSubsong = _currentProgramInfo is not null ? (int)_currentProgramInfo.Selected : -1;
 
         var snap = new VisualizerSnapshot(
             _status,
@@ -1380,7 +1405,15 @@ public sealed class PlaybackEngine : IDisposable
             chipViews,
             _warnings,
             _lastError,
-            _chipTapPoint);
+            _chipTapPoint,
+            format,
+            formatVersion,
+            activeSubsong,
+            _currentProgramInfo?.First ?? 0,
+            _currentProgramInfo?.Last ?? 0,
+            _currentProgramInfo?.HasCount ?? false,
+            _currentProgramInfo?.Count ?? 1,
+            supportsSubsongs);
 
         lock (_snapshotLock)
             _snapshot = snap;

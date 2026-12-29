@@ -27,6 +27,8 @@ public partial class TrackOverrideDialog : Window
         SelectByTag(LoopModeCombo, ov?.LoopMode?.ToString() ?? string.Empty);
         RepeatsBox.Text = ov?.Repeats?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         FadeBox.Text = ov?.FadeSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? string.Empty;
+        DurationBox.Text = ov?.DurationSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? string.Empty;
+        DurationBox.IsEnabled = track.IsProgramFormat;
         TargetLufsBox.Text = ov?.TargetLufs?.ToString("0.0", CultureInfo.InvariantCulture) ?? string.Empty;
         SelectByTag(ParseModeCombo, ov?.ParseMode?.ToString() ?? string.Empty);
 
@@ -45,8 +47,8 @@ public partial class TrackOverrideDialog : Window
     {
         var meta = new StringBuilder();
         meta.AppendLine(AppLanguage.T(
-            $"VGM バージョン: {track.VgmVersionText}    長さ: {track.DurationText}",
-            $"VGM Version: {track.VgmVersionText}    Length: {track.DurationText}"));
+            $"形式: {track.FormatText}    長さ: {track.DurationText}",
+            $"Format: {track.FormatText}    Length: {track.DurationText}"));
         meta.AppendLine(AppLanguage.T(
             $"ゲーム: {track.DisplayGame}    システム: {track.DisplaySystem}",
             $"Game: {track.DisplayGame}    System: {track.DisplaySystem}"));
@@ -82,7 +84,6 @@ public partial class TrackOverrideDialog : Window
 
             byte[] data = System.IO.File.ReadAllBytes(track.Path);
             var (limits, defaults) = VgmPlayerHandle.GetDefaults();
-            var headerLoop = VgmHeaderReader.ReadLoopInfo(data);
             using var player = new VgmPlayerHandle();
             player.AddStandard();
             player.Probe(data, settings.ParseMode, limits);
@@ -91,18 +92,39 @@ public partial class TrackOverrideDialog : Window
             for (ulong i = 0; i < info.ChipCount; i++)
             {
                 var ch = player.GetChip(i);
-                var vol = player.GetVolume(i);
-                string ssgPart = vol.HasSsg
-                    ? $", SSG ×{vol.EffectiveSsg:0.###}" + (vol.Ssg != vol.EffectiveSsg / Math.Max(1e-9, vol.Master) ? AppLanguage.T(" (補正済)", " (adjusted)") : string.Empty)
-                    : string.Empty;
-                volSb.AppendLine($"• {ch.DisplayName} #{ch.Key.Instance}  ({ch.ClockHz:N0} Hz, ID=0x{ch.Key.Chip:X2}, Var={ch.Variant}) [Main ×{vol.EffectiveMain:0.###}{ssgPart}]");
+                string volPart = string.Empty;
+                try
+                {
+                    var vol = player.GetVolume(i);
+                    string ssgPart = vol.HasSsg
+                        ? $", SSG ×{vol.EffectiveSsg:0.###}" + (vol.Ssg != vol.EffectiveSsg / Math.Max(1e-9, vol.Master) ? AppLanguage.T(" (補正済)", " (adjusted)") : string.Empty)
+                        : string.Empty;
+                    volPart = $" [Main ×{vol.EffectiveMain:0.###}{ssgPart}]";
+                }
+                catch
+                {
+                    // Some formats/pseudo-chips may not expose volume info.
+                }
+                volSb.AppendLine($"• {ch.DisplayName} #{ch.Key.Instance}  ({ch.ClockHz:N0} Hz, ID=0x{ch.Key.Chip:X2}, Var={ch.Variant}){volPart}");
+            }
+            if (player.TryGetNsfMix(out var nsfMix))
+            {
+                var exps = nsfMix.GetDeclaredExpansionNames();
+                if (exps.Count > 0)
+                    volSb.AppendLine(AppLanguage.T($"NSF 拡張音源: {string.Join(", ", exps)}", $"NSF expansions: {string.Join(", ", exps)}"));
             }
             if (volSb.Length > 0)
                 ChipsBox.Text = volSb.ToString().TrimEnd();
 
-            var plan = LoopOptionsBuilder.Build(info, headerLoop, settings, limits, defaults);
-            ExternalBankLoader.ApplyCoreChoices(player, settings.CoreChoices);
-            ExternalBankLoader.OpenWithBanks(player, plan.OpenConfig, settings.Banks);
+            var resources = player.GetResources();
+            if (resources.Count > 0)
+            {
+                wb.AppendLine(AppLanguage.T("依存リソース:", "Dependent resources:"));
+                foreach (var res in resources)
+                    wb.AppendLine($"  - {res.Name}");
+            }
+
+            ChiptuneTrackOpener.OpenForPlayback(player, data, settings, limits, defaults);
 
             var warns = player.GetWarnings();
             if (warns.Count == 0)
@@ -147,6 +169,17 @@ public partial class TrackOverrideDialog : Window
             fade = f;
         }
 
+        double? durationSec = null;
+        if (!string.IsNullOrWhiteSpace(DurationBox.Text))
+        {
+            if (!double.TryParse(DurationBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) || d <= 0)
+            {
+                MessageBox.Show(this, AppLanguage.T("演奏時間は 0 より大きい数値で入力してください。", "Duration must be a positive number."), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            durationSec = d;
+        }
+
         double? targetLufs = null;
         if (!string.IsNullOrWhiteSpace(TargetLufsBox.Text))
         {
@@ -176,6 +209,7 @@ public partial class TrackOverrideDialog : Window
             LoopMode = string.IsNullOrEmpty(loopTag) ? null : Enum.Parse<LoopModeSetting>(loopTag),
             Repeats = repeats,
             FadeSeconds = fade,
+            DurationSeconds = durationSec,
             TargetLufs = targetLufs,
             ParseMode = string.IsNullOrEmpty(parseTag) ? null : Enum.Parse<VgmParseMode>(parseTag),
             CoreChoices = _track.Override?.CoreChoices,

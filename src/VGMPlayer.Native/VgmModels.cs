@@ -57,7 +57,100 @@ public sealed record VgmTrackInfo(
     ulong RateDen,
     double Gain,
     bool Mute,
-    bool Solo);
+    bool Solo)
+{
+    public string DisplayName => VgmChipNames.GetDisplayName(Key.Chip, Core.Variant);
+}
+
+public sealed record VgmFormatInfo(
+    VgmPlayerFormat Format,
+    uint FormatVersion)
+{
+    public string FormatLabel => Format switch
+    {
+        VgmPlayerFormat.Vgm when FormatVersion != 0 => $"VGM {(FormatVersion >> 8) & 0xFF:X}.{FormatVersion & 0xFF:X2}",
+        VgmPlayerFormat.S98 when FormatVersion != 0 => $"S98 v{FormatVersion}",
+        VgmPlayerFormat.Nsf when FormatVersion != 0 => $"NSF v{FormatVersion}",
+        VgmPlayerFormat.Spc when FormatVersion != 0 => $"SPC v0.{FormatVersion:D2}",
+        VgmPlayerFormat.Psf1 => "PSF1",
+        _ => Format.GetShortName(),
+    };
+}
+
+public sealed record VgmProgramInfo(
+    uint First,
+    uint Last,
+    uint Initial,
+    uint Selected,
+    bool HasCount,
+    uint Count,
+    uint Resources,
+    uint Missing,
+    VgmTimeSource DurationSource,
+    VgmTimeSource FadeSource,
+    bool Unbounded,
+    ulong DurationMs,
+    ulong FadeMs);
+
+public sealed record VgmResourceInfo(string Name, bool Supplied);
+
+public sealed class VgmProgramOpenConfig
+{
+    public uint? SongId { get; set; }
+    public ulong? DurationMs { get; set; }
+    public ulong? FadeMs { get; set; }
+}
+
+public sealed record VgmNsfMixInfo(
+    uint DeclaredMask,
+    uint SynchronousMask,
+    double ApuGain,
+    double[] ExpansionGains)
+{
+    private static readonly string[] ExpansionNames = ["VRC6", "VRC7", "FDS", "MMC5", "N163", "Sunsoft 5B"];
+
+    public IReadOnlyList<string> GetDeclaredExpansionNames()
+    {
+        var list = new List<string>();
+        for (int i = 0; i < ExpansionNames.Length; i++)
+        {
+            if ((DeclaredMask & (1u << i)) != 0)
+                list.Add(ExpansionNames[i]);
+        }
+        return list;
+    }
+}
+
+public sealed record VgmCatalogInfo(
+    uint First,
+    uint Last,
+    uint Initial,
+    bool HasCount,
+    uint Count,
+    uint ListCount);
+
+public sealed record VgmSongInfo(
+    uint SongId,
+    VgmSongValidFields ValidFields,
+    string Title,
+    string Artist,
+    ulong DurationMs,
+    ulong FadeMs,
+    ulong IntroMs,
+    ulong LoopMs,
+    uint RepeatCount,
+    uint RawType,
+    VgmTimeSource TitleSource,
+    VgmTimeSource ArtistSource,
+    VgmTimeSource DurationSource,
+    VgmTimeSource FadeSource);
+
+public sealed record VgmPlaylistEntryInfo(
+    bool HasSong,
+    string File,
+    string Format,
+    string Number,
+    VgmSongInfo Song);
 
 public sealed record VgmPositionInfo(
     uint Rate,

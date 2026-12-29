@@ -7,9 +7,9 @@
 ## 対象バージョン
 
 - バージョン・取得元 URL・SHA-256 は [../libvgmplay.lock.json](../libvgmplay.lock.json) で固定されています。
-- 現行バージョン: `libvgmplay v1.1.0`（Player C ABI `1.4` / `1.0`〜`1.3` 後方互換維持）
-- `libvgmplay-1.1.0-windows-x64.zip` SHA-256: `80abbce4f8b63c838afe1c31bbc2d86ae7d614ea06282bc325f6b33e339956dc`
-- `vgmplay.dll` SHA-256: `08ff43d4b39d4cfea2435719ed8fb031c35add67521e3c20b7f55eae94751cd9`
+- 現行バージョン: `libvgmplay v1.2.0-rc.1`（Player C ABI `1.6` / `1.0`〜`1.5` 後方互換維持）
+- `libvgmplay-1.2.0-rc.1-windows-x64.zip` SHA-256: `cc613379a8badbcae2108c1b52f2da65ac3ece51cb04fc621d375c16ad9568ab`
+- `vgmplay.dll` SHA-256: `5965c34b10ced1d7bd6f9afea740a443afdc7cbac229a92c80c1c3b495ac156b`
 
 ## 取得方法
 
@@ -37,9 +37,9 @@ To keep the repository lightweight and maintain clean distribution boundaries, `
 ### Pinned Version
 
 - Version, download URL, and SHA-256 hashes are pinned in [../libvgmplay.lock.json](../libvgmplay.lock.json).
-- Current version: `libvgmplay v1.1.0` (Player C ABI `1.4`, backward compatible with `1.0`–`1.3`)
-- `libvgmplay-1.1.0-windows-x64.zip` SHA-256: `80abbce4f8b63c838afe1c31bbc2d86ae7d614ea06282bc325f6b33e339956dc`
-- `vgmplay.dll` SHA-256: `08ff43d4b39d4cfea2435719ed8fb031c35add67521e3c20b7f55eae94751cd9`
+- Current version: `libvgmplay v1.2.0-rc.1` (Player C ABI `1.6`, backward compatible with `1.0`–`1.5`)
+- `libvgmplay-1.2.0-rc.1-windows-x64.zip` SHA-256: `cc613379a8badbcae2108c1b52f2da65ac3ece51cb04fc621d375c16ad9568ab`
+- `vgmplay.dll` SHA-256: `5965c34b10ced1d7bd6f9afea740a443afdc7cbac229a92c80c1c3b495ac156b`
 
 ### How to Fetch
 

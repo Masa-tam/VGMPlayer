@@ -472,14 +472,7 @@ public static class ChiptuneTrackOpener
             }
         }
 
-        try
-        {
-            ExternalBankLoader.ApplyTo(player, opts, settings.Banks);
-        }
-        catch (VgmPlayerException ex) when (ex.Status == VgmStatus.Unsupported)
-        {
-            // Program formats without bank support ignore required_bank query.
-        }
+        ExternalBankLoader.ApplyTo(player, opts, settings.Banks);
     }
 }
 
@@ -545,7 +538,8 @@ public static class ExternalBankLoader
             }
         }
 
-        var requiredBank = player.GetRequiredBank();
+        if (!player.TryGetRequiredBank(out var requiredBank))
+            return;
         if (requiredBank == VgmBankKind.Ym2413)
         {
             if (!string.IsNullOrWhiteSpace(banks.OpllBankPath))

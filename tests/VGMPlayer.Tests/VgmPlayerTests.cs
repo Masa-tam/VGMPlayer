@@ -2303,10 +2303,31 @@ public sealed class VgmPlayerTests : IDisposable
         var tracks = player.GetTracks();
         Assert.Single(tracks);
         Assert.Equal("S-DSP", tracks[0].DisplayName);
+        Assert.Empty(player.GetVoices(tracks[0].Key));
+        Assert.Empty(player.GetPeakInfos(tracks[0].Key));
 
         float[] pcm = new float[512 * 2];
         ulong got = player.Pull(pcm, 512);
         Assert.True(got > 0);
+
+        // Verify PlaybackEngine opens and plays SPC without voice_count/observe/peak errors
+        using var mockAudio = new NullAudioOutput();
+        using var engine = new PlaybackEngine(mockAudio);
+        engine.Play(settings);
+        VisualizerSnapshot? snap = null;
+        for (int i = 0; i < 40; i++)
+        {
+            Thread.Sleep(50);
+            snap = engine.GetSnapshot();
+            if (snap.Status is PlaybackStatus.Playing or PlaybackStatus.Error)
+                break;
+        }
+        Assert.NotNull(snap);
+        Assert.Null(snap!.LastErrorMessage);
+        Assert.Equal(PlaybackStatus.Playing, snap.Status);
+        Assert.Equal(VgmPlayerFormat.Spc, snap.Format);
+        Assert.Single(snap.Chips);
+        Assert.Equal("S-DSP", snap.Chips[0].DisplayName);
     }
 
     [Fact]

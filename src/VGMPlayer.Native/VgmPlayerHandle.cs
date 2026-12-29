@@ -411,6 +411,21 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         Check((VgmStatus)_lib.Api->InitialGain(_handle, rawKey, gain), "initial_gain");
     }
 
+    public bool TryGetRequiredBank(out VgmBankKind bank)
+    {
+        ThrowIfDisposed();
+        uint rawBank = 0;
+        var status = (VgmStatus)_lib.Api->RequiredBank(_handle, &rawBank);
+        if (status is VgmStatus.Unsupported or VgmStatus.InvalidArgument)
+        {
+            bank = VgmBankKind.None;
+            return false;
+        }
+        Check(status, "required_bank");
+        bank = (VgmBankKind)rawBank;
+        return true;
+    }
+
     public VgmBankKind GetRequiredBank()
     {
         ThrowIfDisposed();
@@ -637,7 +652,7 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         uint rawCount = 0;
         var rawKey = new VgmPlayerKeyRaw { Chip = key.Chip, Instance = key.Instance };
         var status = (VgmStatus)_lib.Api->VoiceCount(_handle, rawKey, &rawCount);
-        if (status == VgmStatus.Unsupported)
+        if (status is VgmStatus.Unsupported or VgmStatus.InvalidArgument)
         {
             count = 0;
             return false;
@@ -990,7 +1005,7 @@ public sealed unsafe class VgmPlayerHandle : IDisposable
         try
         {
             var status = (VgmStatus)_lib.Api->Observe(_handle, &ObserverCallback, GCHandle.ToIntPtr(newHandle));
-            if (status == VgmStatus.Unsupported)
+            if (status is VgmStatus.Unsupported or VgmStatus.InvalidArgument)
             {
                 newHandle.Free();
                 return false;

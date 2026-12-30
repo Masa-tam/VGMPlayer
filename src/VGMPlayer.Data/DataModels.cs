@@ -185,7 +185,6 @@ public sealed class TrackRecord
     public TrackOverrideRecord? Override { get; set; }
 
     public bool IsMissing => !File.Exists(Path);
-    public bool HasOpna => Chips.Any(c => c.ChipId == (uint)VgmChipId.Ym2608);
     public bool HasLoop => LoopTicks > 0;
     public bool HasDualChip => Chips.Any(c => c.Instance >= 1);
     public bool IsProgramFormat => Format.IsProgramFormat();
@@ -294,7 +293,6 @@ public sealed class TrackRecord
             if (Status == "エラー") return AppLanguage.T("エラー", "Error");
             if (Status != "Ok") return Status;
             if (WarningCount > 0) return AppLanguage.T($"警告({WarningCount})", $"Warn({WarningCount})");
-            if (HasOpna) return "OPNA";
             return "OK";
         }
     }
@@ -314,7 +312,6 @@ public sealed class TrackSearchQuery
     public bool MatchAllChips { get; set; } = true; // true = AND, false = OR
     public bool DualChipOnly { get; set; }
     public bool WarningsOnly { get; set; }
-    public bool OpnaOnly { get; set; }
     public bool UnanalyzedOnly { get; set; }
     public bool MissingOnly { get; set; }
     public long? PlaylistId { get; set; }

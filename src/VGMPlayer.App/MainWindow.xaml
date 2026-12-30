@@ -47,7 +47,6 @@
                     <ComboBox x:Name="StatusFilterCombo" Width="136" SelectionChanged="StatusFilterCombo_SelectionChanged">
                         <ComboBoxItem Content="{DynamicResource Str_Main_FilterAll}" Tag="All" IsSelected="True" />
                         <ComboBoxItem Content="{DynamicResource Str_Main_FilterWarn}" Tag="Warn" />
-                        <ComboBoxItem Content="{DynamicResource Str_Main_FilterOpna}" Tag="Opna" />
                         <ComboBoxItem Content="{DynamicResource Str_Main_FilterUnanalyzed}" Tag="Unanalyzed" />
                         <ComboBoxItem Content="{DynamicResource Str_Main_FilterMissing}" Tag="Missing" />
                     </ComboBox>

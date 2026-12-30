@@ -1503,7 +1503,6 @@ public partial class MainWindow : Window
             MatchAllChips = _matchAllChips,
             DualChipOnly = _dualChipOnly,
             WarningsOnly = _statusFilter == "Warn",
-            OpnaOnly = _statusFilter == "Opna",
             UnanalyzedOnly = false,
             MissingOnly = _statusFilter == "Missing",
             PlaylistId = _activePlaylistId,

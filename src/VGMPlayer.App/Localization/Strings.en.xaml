@@ -24,7 +24,6 @@
     <sys:String x:Key="Str_Main_ClearChipFilterTip">Clear chip filter</sys:String>
     <sys:String x:Key="Str_Main_FilterAll">All Tracks</sys:String>
     <sys:String x:Key="Str_Main_FilterWarn">Warnings</sys:String>
-    <sys:String x:Key="Str_Main_FilterOpna">OPNA Tracks</sys:String>
     <sys:String x:Key="Str_Main_FilterUnanalyzed">Unanalyzed Only</sys:String>
     <sys:String x:Key="Str_Main_FilterMissing">Missing Files</sys:String>
     <sys:String x:Key="Str_Main_RefreshLibrary">Refresh</sys:String>

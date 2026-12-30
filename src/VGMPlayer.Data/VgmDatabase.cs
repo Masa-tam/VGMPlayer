@@ -873,9 +873,6 @@ public sealed class VgmDatabase : IDisposable, IPcmPitchCacheStore
             if (query.WarningsOnly)
                 conditions.Add("t.warning_count > 0");
 
-            if (query.OpnaOnly)
-                conditions.Add($"EXISTS (SELECT 1 FROM track_chips tc WHERE tc.track_id = t.id AND tc.chip_id = {(uint)VgmChipId.Ym2608})");
-
             if (query.UnanalyzedOnly)
                 conditions.Add("a.track_id IS NULL");
 

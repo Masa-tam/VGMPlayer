@@ -24,7 +24,6 @@
     <sys:String x:Key="Str_Main_ClearChipFilterTip">チップフィルタを解除</sys:String>
     <sys:String x:Key="Str_Main_FilterAll">すべて表示</sys:String>
     <sys:String x:Key="Str_Main_FilterWarn">警告あり</sys:String>
-    <sys:String x:Key="Str_Main_FilterOpna">OPNA 対象</sys:String>
     <sys:String x:Key="Str_Main_FilterUnanalyzed">未解析のみ</sys:String>
     <sys:String x:Key="Str_Main_FilterMissing">リンク切れ</sys:String>
     <sys:String x:Key="Str_Main_RefreshLibrary">ライブラリ更新</sys:String>

@@ -8,7 +8,7 @@
 
 - **対応形式**: VGM / VGZ、非圧縮 S98（V3・限定 V1）、KSS（MSX）、HES（内蔵 PSG）、NSF v1（VRC6 / VRC7 / FDS / MMC5 / N163 / Sunsoft 5B 拡張対応）、SPC v0.30（単体）、PSF1 / MiniPSF（依存 `.psflib` の相対パス自動読み込み対応）。複数曲形式は再生中のサブソング切替およびライブラリへのサブソング展開に対応。
 - **多言語 UI（日本語 / 英語）**: 起動時に OS の表示言語（`CurrentUICulture`）を自動判定して日本語 / 英語を切り替えます。設定画面からも「自動 / 日本語 / English」を選択可能です。
-- **ライブラリ管理**: 元パス参照（コピーなし）、D&D・ファイル/フォルダ再帰登録、ライブラリ更新（変更・欠損・復帰同期）、GD3 / 曲名検索、全 48 チップ + variant（AND / OR）・デュアル構成フィルタ、形式列表示、警告/OPNA/未解析/リンク切れ絞り込み
+- **ライブラリ管理**: 元パス参照（コピーなし）、D&D・ファイル/フォルダ再帰登録、ライブラリ更新（変更・欠損・復帰同期）、GD3 / 曲名検索、全 48 チップ + variant（AND / OR）・デュアル構成フィルタ、形式列表示、警告/未解析/リンク切れ絞り込み
 - **プレイリスト管理**: 複数プレイリスト、重複登録可、D&D による登録＋追加および並び替え、`.m3u` / `.m3u8` インポート・エクスポート（UTF-8 / 相対パス優先、拡張 M3U/M3U8 のサブソング・時間指定対応）
 - **音量管理（ラウドネス）**: ITU-R BS.1770-4 / EBU R128 準拠の自動事前解析・キャッシュ（進捗バー・現在解析曲表示、手動再解析／ファイル追加の優先キュー、曲単位 / プレイリスト単位切替可、全チップのコアバージョン込みで自動再解析・破損修復・途中終了後再開対応、目標既定 `-18.0 LUFS`、曲単位オーバーライド可、最大ブースト `+12.0 dB`）、`-1.0 dBTP` True Peak リミッター
 - **15 バンドグラフィック EQ**: ISO 2/3 オクターブ（`25 Hz 〜 16 kHz`, `±12 dB`）、手動プリアンプ＋自動ヘッドルーム調整、複数プリセット保存・管理
@@ -89,7 +89,7 @@ A Windows 10/11 x64 GUI chiptune player powered by `libvgmplay` v1.2.0 (`vgmplay
 
 - **Supported Formats**: VGM / VGZ, uncompressed S98 (V3 & limited V1), KSS (MSX), HES (built-in PSG), NSF v1 (VRC6 / VRC7 / FDS / MMC5 / N163 / Sunsoft 5B expansions), standalone SPC v0.30, and PSF1 / MiniPSF (automatic relative `.psflib` resource loading). Multi-song containers support live subsong switching and expanding subsongs into the library.
 - **Bilingual UI (Japanese / English)**: Automatically selects Japanese or English on startup based on the OS UI culture (`CurrentUICulture`), with an `Auto / 日本語 / English` override in Settings.
-- **Library Management**: In-place path references (no file copying), drag & drop and recursive folder import, library refresh (change/missing/recovery sync), GD3/title search, 48-chip + variant filtering (AND / OR) and dual-chip filter, format column, plus warnings / OPNA / unanalyzed / missing filters.
+- **Library Management**: In-place path references (no file copying), drag & drop and recursive folder import, library refresh (change/missing/recovery sync), GD3/title search, 48-chip + variant filtering (AND / OR) and dual-chip filter, format column, plus warnings / unanalyzed / missing filters.
 - **Playlist Management**: Multiple playlists, duplicate entries allowed, drag & drop import/add and reordering, `.m3u` / `.m3u8` import/export (UTF-8, relative paths preferred, extended M3U/M3U8 subsong and duration metadata supported).
 - **Loudness Normalization**: Automatic background ITU-R BS.1770-4 / EBU R128 analysis and caching (progress bar and current track readout, priority queue for manual re-analysis and file additions, global Track / Playlist scope toggle, automatic invalidation on sound core version updates, corrupt cache repair and shutdown resume, default `-18.0 LUFS` target with per-track override, `+12.0 dB` max boost), plus `-1.0 dBTP` True Peak limiter.
 - **15-Band Graphic EQ**: ISO 2/3-octave (`25 Hz – 16 kHz`, `±12 dB`), manual preamp with automatic headroom compensation, and preset management.

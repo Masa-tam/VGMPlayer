@@ -2094,6 +2094,15 @@ public sealed class VgmPlayerTests : IDisposable
             Assert.Equal("Warn(3)", warnTrack.StatusBadge);
             AppLanguage.SetLanguage("ja");
             Assert.Equal("警告(3)", warnTrack.StatusBadge);
+
+            var opnaTrack = new TrackRecord
+            {
+                Path = existingFile,
+                Status = "Ok",
+                WarningCount = 0,
+                Chips = [new TrackChipRecord((uint)VgmChipId.Ym2608, 0, 0, 7987200, 0)],
+            };
+            Assert.Equal("OK", opnaTrack.StatusBadge);
         }
         finally
         {

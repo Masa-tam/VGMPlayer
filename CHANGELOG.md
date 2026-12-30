@@ -4,6 +4,26 @@
 
 ## 日本語
 
+### [1.1.0] - 2026-12-30
+
+#### 追加
+
+- `libvgmplay` v1.2.0（`vgmplay.dll`, Player C ABI 1.6）への更新と **6 つの新形式**対応（非圧縮 S98 V3・限定 V1、KSS、HES、NSF v1〔VRC6 / VRC7 / FDS / MMC5 / N163 / Sunsoft 5B 拡張〕、単体 SPC v0.30、PSF1 / MiniPSF〔依存 `.psflib` の相対パス自動読み込み対応〕）
+- **複数曲（サブソング）対応**: 曲数既知の複数曲ファイル（NSF v1 / KSSX 等）の取り込み時自動展開と自然な曲順維持、再生中のサブソング切替、ライブラリへのサブソング展開、トラック一覧の形式列追加、拡張 M3U / M3U8（サブソング・演奏時間・フェード）のインポート／エクスポート
+- **SPC / PSF1 声別観測・制御・ピーク表示**: S-DSP（8 声）・PlayStation SPU（24 声）の声別状態表示、個別 Mute/Solo、DRY ピーク表示（Expander 展開時のみ有効化）、およびオプションの PCM 音程推定（BRR / PSX ADPCM）対応
+- **データベースのバックアップ機能**: スキーマ更新前の自動バックアップ作成と移行完了通知メッセージ、設定画面からの手動バックアップ作成・データフォルダを開くボタンを追加
+
+#### 変更
+
+- **PCM 音程推定・手動補正のオプトイン化（既定 OFF）**: C140 / MultiPCM / SPC / PSF1 の PCM 音程推定・手動補正を設定画面で有効化する実験的機能へ変更（OFF 時は PCM 識別・解析を実行せず、補正ボタンも非表示）
+- **データベーススキーマ v5 への更新と書き込み負荷低減**: 複数曲対応（v4）と自動推定 PCM キャッシュの一回限りの整理（v5、手動補正は保持）を実施。SQLite の `PRAGMA synchronous = NORMAL` 設定とトラック登録・PCM キャッシュ保存のバッチ化により SSD 書き込み頻度を大幅に削減
+- **移行時の注意**: `v1.0.0`（DB v3）からアップグレードすると、初回起動時に自動バックアップを作成してから v5 へ移行します。移行後の DB は旧版（`v1.0.0`）では開けません（より新しいスキーマ版を検出した際の起動保護ガードも追加）
+
+#### 修正
+
+- ビジュアライザー・Voice 音階/鍵盤・Voice ピーク・レジスタ/DAC LED の表示を、WASAPI 出力遅延およびリミッター先読みを考慮した実際の発音位置に同期
+- 声別制御・イベント観測・外部バンク照会が非対応の形式／トラックでの再生時エラーを解消
+
 ### [1.0.0] - 2026-12-27
 
 #### 追加
@@ -21,6 +41,26 @@
 ---
 
 ## English
+
+### [1.1.0] - 2026-12-30
+
+#### Added
+
+- Upgraded to `libvgmplay` v1.2.0 (`vgmplay.dll`, Player C ABI 1.6) with **6 newly supported formats**: uncompressed S98 (V3 & limited V1), KSS, HES, NSF v1 (VRC6 / VRC7 / FDS / MMC5 / N163 / Sunsoft 5B expansions), standalone SPC v0.30, and PSF1 / MiniPSF (automatic relative `.psflib` resource loading).
+- **Multi-song (Subsong) Support**: Automatic subsong expansion on import for containers with known song counts (e.g., NSF v1 / KSSX) while preserving natural track order, live subsong switching during playback, manual library expansion, a Format column in the track list, and extended M3U / M3U8 import/export (subsong, duration, and fade metadata).
+- **SPC / PSF1 Voice Observation, Control & Peaks**: Per-voice state readout, Mute/Solo, DRY peak metering (lazily enabled only while the expander is open), and optional PCM pitch estimation (BRR / PSX ADPCM) for S-DSP (8 voices) and PlayStation SPU (24 voices).
+- **Database Backup Support**: Automatic pre-migration backup with a startup migration notice, plus manual database backup and Open Data Folder buttons in Settings.
+
+#### Changed
+
+- **PCM Pitch Estimation & Manual Override Opt-In (default OFF)**: Made C140 / MultiPCM / SPC / PSF1 PCM pitch estimation and manual override an opt-in experimental setting (when OFF, PCM identification/analysis is skipped and the Tune button is hidden).
+- **Database Schema v5 & Reduced SSD Writes**: Added multi-song schema support (v4) and a one-time cleanup of auto-estimated PCM cache rows (v5, preserving manual overrides). Enabled `PRAGMA synchronous = NORMAL` and batched track upserts and PCM cache saves to significantly reduce SSD write frequency.
+- **Migration Note**: Upgrading from `v1.0.0` (DB v3) automatically creates a backup on first launch before migrating to schema v5. The migrated database cannot be opened by `v1.0.0` (a guard now rejects newer schema versions on startup).
+
+#### Fixed
+
+- Synchronized visualizers, Voice notes/keyboard, Voice peaks, and register/DAC LEDs to the audible playback position accounting for WASAPI output delay and limiter lookahead.
+- Fixed playback errors on formats/tracks that do not support voice control, event observation, or external bank queries.
 
 ### [1.0.0] - 2026-12-27
 

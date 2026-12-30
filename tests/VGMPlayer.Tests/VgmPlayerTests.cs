@@ -1721,7 +1721,7 @@ public sealed class VgmPlayerTests : IDisposable
             Assert.Equal(VgmPeakState.Disabled, afterDisable.State);
         }
 
-        // NES APU: supported for Voice Peak since libvgmplay 1.2.0-rc.1 (tetorica.nes 1.1.0)
+        // NES APU: supported for Voice Peak since libvgmplay 1.2.0 (tetorica.nes 1.1.0)
         byte[] nesData = BuildTestNesVgm();
         using (var player = new VgmPlayerHandle())
         {
@@ -2282,6 +2282,8 @@ public sealed class VgmPlayerTests : IDisposable
 
         Assert.Equal("S-DSP", VgmChipNames.GetDisplayName((uint)VgmChipId.S_Dsp, 0));
         Assert.Equal("PlayStation SPU", VgmChipNames.GetDisplayName((uint)VgmChipId.Ps1Spu, 0));
+        Assert.Equal((VgmPcmFormat)6, VgmPcmFormat.SpcBrr);
+        Assert.Equal((VgmPcmFormat)7, VgmPcmFormat.PsxAdpcm);
     }
 
     [Fact]
@@ -2452,12 +2454,26 @@ public sealed class VgmPlayerTests : IDisposable
         var tracks = player.GetTracks();
         Assert.Single(tracks);
         Assert.Equal("S-DSP", tracks[0].DisplayName);
-        Assert.Empty(player.GetVoices(tracks[0].Key));
-        Assert.Empty(player.GetPeakInfos(tracks[0].Key));
+        var voices = player.GetVoices(tracks[0].Key);
+        Assert.Equal(8, voices.Count);
+        Assert.All(voices, v =>
+        {
+            Assert.True(v.Capabilities.HasFlag(VgmVoiceCaps.Mute));
+            Assert.True(v.Capabilities.HasFlag(VgmVoiceCaps.State));
+        });
+        var peakInfos = player.GetPeakInfos(tracks[0].Key);
+        Assert.Equal(8, peakInfos.Count);
+        Assert.All(peakInfos, p => Assert.Equal(VgmPeakPath.DryOnly, p.Path));
+
+        player.SetVoiceControl(tracks[0].Key, 0, VgmControlField.Mute, true);
+        Assert.True(player.TrySetPeaksEnabled(tracks[0].Key, true));
 
         float[] pcm = new float[512 * 2];
         ulong got = player.Pull(pcm, 512);
         Assert.True(got > 0);
+        Assert.True(player.TryReadVoicePeak(tracks[0].Key, peakInfos[0].VoiceId, peakInfos[0].ChannelRoles, out var spcPeak));
+        Assert.Equal(VgmPeakState.Valid, spcPeak.State);
+        Assert.True(player.TryGetPcmState(tracks[0].Key, 0, out _));
 
         // Verify PlaybackEngine opens and plays SPC without voice_count/observe/peak errors
         using var mockAudio = new NullAudioOutput();
@@ -2477,6 +2493,9 @@ public sealed class VgmPlayerTests : IDisposable
         Assert.Equal(VgmPlayerFormat.Spc, snap.Format);
         Assert.Single(snap.Chips);
         Assert.Equal("S-DSP", snap.Chips[0].DisplayName);
+        Assert.True(snap.Chips[0].SupportsVoices);
+        Assert.True(snap.Chips[0].SupportsPeaks);
+        Assert.Equal(8, snap.Chips[0].Voices!.Count);
     }
 
     [Fact]

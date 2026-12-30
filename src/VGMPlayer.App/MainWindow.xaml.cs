@@ -1080,7 +1080,7 @@ public partial class MainWindow : Window
                         }
                         else
                         {
-                            vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.CoreId, v.Kind, v.Level) : 0.0;
+                            vr.LevelBar.Value = v.HasLevel ? NormalizeVoiceLevel(chip.Key.Chip, chip.CoreId, v.Kind, v.Level) : 0.0;
                             vr.LevelBar.ToolTip = v.HasLevel ? AppLanguage.T($"音量レジスタ値: {v.Level}", $"Volume register: {v.Level}") : null;
                             if (vr.LastClipped)
                             {
@@ -1385,8 +1385,14 @@ public partial class MainWindow : Window
         return "-";
     }
 
-    private static double NormalizeVoiceLevel(string coreId, VgmVoiceKind kind, uint level)
+    private static double NormalizeVoiceLevel(uint chipId, string coreId, VgmVoiceKind kind, uint level)
     {
+        if (chipId == (uint)VgmChipId.S_Dsp)
+            return Math.Clamp(level / 127.0, 0.0, 1.0);
+
+        if (chipId == (uint)VgmChipId.Ps1Spu)
+            return Math.Clamp(level / 32767.0, 0.0, 1.0);
+
         if (coreId.StartsWith("tetorica.nes", StringComparison.OrdinalIgnoreCase))
         {
             return kind switch

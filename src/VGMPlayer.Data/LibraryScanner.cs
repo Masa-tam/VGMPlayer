@@ -233,7 +233,7 @@ public static class LibraryScanner
             if (ticks == 0)
                 ticks = (ulong)Math.Round(durationMs * 44.1);
 
-            // libvgmplay 1.2.0-rc.1 does not populate gd3/song metadata from NSF v1 header fields yet.
+            // libvgmplay 1.2.0 does not populate gd3/song metadata from NSF v1 header fields yet.
             if (formatInfo.Format == VgmPlayerFormat.Nsf && data.Length >= 0x80 &&
                 data[0] == 'N' && data[1] == 'E' && data[2] == 'S' && data[3] == 'M' && data[4] == 0x1A)
             {

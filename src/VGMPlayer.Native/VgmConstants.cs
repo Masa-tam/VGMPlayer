@@ -102,6 +102,8 @@ public enum VgmPcmFormat : uint
     Asic219MuLaw = 3,
     MultiPcm12 = 4,
     RfSignMagnitude = 5,
+    SpcBrr = 6,
+    PsxAdpcm = 7,
 }
 
 [Flags]
